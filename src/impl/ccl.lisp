@@ -1,0 +1,58 @@
+;;;; Clozure CL kernel: CCL locks, semaphores and processes.
+(in-package #:concurrency-protocol)
+
+(defconstant +supported+ t)
+
+(defun %implementation () :ccl)
+
+(defmacro %without-interrupts (&body body)
+  `(ccl:without-interrupts ,@body))
+
+(defun %make-guard (name) (ccl:make-lock name))
+
+(defmacro %with-guard ((guard) &body body)
+  "Run BODY holding GUARD with interrupts deferred. BODY must not block or signal."
+  `(ccl:without-interrupts (ccl:with-lock-grabbed (,guard) ,@body)))
+
+(defun %make-parker () (ccl:make-semaphore))
+
+(defun %park (parker seconds)
+  "Block until PARKER is unparked (→ true) or SECONDS pass (→ NIL); NIL SECONDS: no limit."
+  (if seconds
+      (ccl:timed-wait-on-semaphore parker seconds)
+      (progn (ccl:wait-on-semaphore parker) t)))
+
+(defun %unpark (parker) (ccl:signal-semaphore parker))
+
+(defun %spawn (name thunk) (ccl:process-run-function name thunk))
+
+(defun %current-native () ccl:*current-process*)
+
+(defun %native-threads () (ccl:all-processes))
+
+(defun %native-alive-p (native) (not (ccl:process-exhausted-p native)))
+
+(defun %native-name (native) (ccl:process-name native))
+
+(defun %interrupt (native function)
+  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended."
+  (handler-case (progn (ccl:process-interrupt native function) t)
+    (error () nil)))
+
+(defun %native-kill (native)
+  (handler-case (progn (ccl:process-kill native) t)
+    (error () nil)))
+
+(defun %yield () (ccl:process-allow-schedule))
+
+(defun %make-weak-table () (make-hash-table :test 'eq :weak :key))
+
+;;; No native fast paths: CCL has no timed lock grab and hides semaphore
+;;; counts, so locks and semaphores use the grant tokens in common.lisp.
+
+(defconstant +native-locks+ nil)
+(defconstant +native-semaphores+ nil)
+
+(defmacro %allow-interrupts (&body body)
+  "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
+  `(ccl:with-interrupts-enabled ,@body))

@@ -7,6 +7,16 @@
   :serial t
   :components ((:file "package")
                (:file "conditions")
+               ;; the kernel: one file per Lisp, on its own primitives
+               (:module "impl"
+                :components ((:file "sbcl" :if-feature (:and :sbcl :sb-thread))
+                             (:file "ccl" :if-feature :ccl)
+                             (:file "ecl" :if-feature (:and :ecl :threads))
+                             (:file "abcl" :if-feature :abcl)
+                             (:file "unsupported"
+                              :if-feature (:not (:or (:and :sbcl :sb-thread) :ccl
+                                                     (:and :ecl :threads) :abcl)))))
+               (:file "common")
                (:file "api"))
   :in-order-to ((test-op (test-op "concurrency-protocol/tests"))))
 
