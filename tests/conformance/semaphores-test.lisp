@@ -1,0 +1,97 @@
+(in-package #:concurrency-protocol/conformance)
+
+(deftest make-semaphore-basics
+  (let ((semaphore (make-semaphore :name "conformance semaphore" :count 2)))
+    (ok (semaphorep semaphore))
+    (ok (typep semaphore 'semaphore))
+    (ng (semaphorep 42))
+    (ok (equal (semaphore-name semaphore) "conformance semaphore"))
+    (ok (eql (semaphore-count semaphore) 2)))
+  (ok (eql (semaphore-count (make-semaphore)) 0) "count defaults to 0"))
+
+(deftest make-semaphore-checks-count
+  (ok (signals (make-semaphore :count -1) 'type-error))
+  (ok (signals (make-semaphore :count 1.5) 'type-error)))
+
+(deftest signal-and-wait-count
+  (let ((semaphore (make-semaphore :count 1)))
+    (ok (eq (wait-on-semaphore semaphore) t))
+    (ok (eql (semaphore-count semaphore) 0))
+    (signal-semaphore semaphore)
+    (ok (eql (semaphore-count semaphore) 1))
+    (signal-semaphore semaphore :count 3)
+    (ok (eql (semaphore-count semaphore) 4))
+    (dotimes (i 4) (wait-on-semaphore semaphore :timeout 0))
+    (ok (eql (semaphore-count semaphore) 0))))
+
+(deftest signal-semaphore-checks-count
+  (let ((semaphore (make-semaphore)))
+    (ok (signals (signal-semaphore semaphore :count 0) 'type-error))
+    (ok (signals (signal-semaphore semaphore :count -2) 'type-error))
+    (ok (eql (semaphore-count semaphore) 0))))
+
+(deftest wait-on-semaphore-timeout
+  (let ((semaphore (make-semaphore)))
+    (multiple-value-bind (got seconds) (timed (wait-on-semaphore semaphore :timeout 0.2))
+      (ok (null got))
+      (ok (>= seconds 0.15))
+      (ok (< seconds 10)))
+    (multiple-value-bind (got seconds) (timed (wait-on-semaphore semaphore :timeout 0))
+      (ok (null got) "timeout 0 does not wait")
+      (ok (< seconds 1)))
+    (ok (eql (semaphore-count semaphore) 0))
+    (ok (signals (wait-on-semaphore semaphore :timeout -1) 'type-error))))
+
+(deftest wait-on-semaphore-blocks-until-signalled
+  (let* ((semaphore (make-semaphore))
+         (waiter (make-thread (lambda () (timed (wait-on-semaphore semaphore)))
+                              :name "conformance semaphore waiter")))
+    (sleep 0.2)
+    (ok (thread-alive-p waiter) "still waiting")
+    (signal-semaphore semaphore)
+    (ok (eq (join-thread waiter :timeout *long*) t))))
+
+(deftest signal-semaphore-wakes-all-it-counts
+  (let* ((semaphore (make-semaphore))
+         (waiters (start-threads (lambda (i)
+                                   (declare (ignore i))
+                                   (wait-on-semaphore semaphore :timeout *long*)))))
+    (sleep 0.05)
+    (signal-semaphore semaphore :count *threads*)
+    (ok (every (lambda (x) (eq x t)) (join-all waiters)))
+    (ok (eql (semaphore-count semaphore) 0))))
+
+(deftest one-signal-wakes-one-waiter
+  (let* ((semaphore (make-semaphore))
+         (waiters (start-threads (lambda (i)
+                                   (declare (ignore i))
+                                   (wait-on-semaphore semaphore :timeout 1))
+                                 :count 3)))
+    (sleep 0.05)
+    (signal-semaphore semaphore)
+    (let ((results (join-all waiters)))
+      (ok (= (count t results) 1))
+      (ok (= (count nil results) 2)))
+    (ok (eql (semaphore-count semaphore) 0))))
+
+(deftest semaphore-bounds-concurrency
+  (let ((semaphore (make-semaphore :count 3))
+        (inside (a:make-atomic-integer))
+        (most (a:make-atomic-integer))
+        (done (a:make-atomic-integer)))
+    (run-threads (lambda (i)
+                   (declare (ignore i))
+                   (dotimes (k (floor *iterations* 10))
+                     (wait-on-semaphore semaphore :timeout *long*)
+                     (let ((n (a:atomic-integer-incf inside)))
+                       (loop for old = (a:atomic-integer-value most)
+                             while (> n old)
+                             until (a:atomic-integer-compare-and-set most old n)))
+                     (thread-yield)
+                     (a:atomic-integer-decf inside)
+                     (a:atomic-integer-incf done)
+                     (signal-semaphore semaphore))))
+    (ok (= (a:atomic-integer-value done) (* *threads* (floor *iterations* 10))))
+    (ok (<= 1 (a:atomic-integer-value most) 3)
+        (format nil "at most 3 inside, saw ~D" (a:atomic-integer-value most)))
+    (ok (eql (semaphore-count semaphore) 3))))

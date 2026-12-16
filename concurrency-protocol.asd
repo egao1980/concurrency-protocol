@@ -1,0 +1,37 @@
+(defsystem "concurrency-protocol"
+  :version "0.1.0"
+  :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL and ABCL"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :pathname "src"
+  :serial t
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "api"))
+  :in-order-to ((test-op (test-op "concurrency-protocol/tests"))))
+
+;;; The behaviour cases, kept apart so that a later implementation file or
+;;; backend can run them as a conformance suite:
+;;;   (rove:run "concurrency-protocol/conformance")
+(defsystem "concurrency-protocol/conformance"
+  :depends-on ("concurrency-protocol" "atomic-protocol" "rove")
+  :pathname "tests/conformance"
+  :serial t
+  :components ((:file "package")
+               (:file "harness")
+               (:file "threads-test")
+               (:file "bindings-test")
+               (:file "locks-test")
+               (:file "semaphores-test")
+               (:file "condition-variables-test")))
+
+(defsystem "concurrency-protocol/tests"
+  :depends-on ("concurrency-protocol" "concurrency-protocol/conformance" "rove")
+  :pathname "tests"
+  :serial t
+  :components ((:file "package")
+               (:file "protocol-test"))
+  :perform (test-op (o c)
+             (unless (symbol-call :rove :run
+                                  (list (find-system "concurrency-protocol/conformance") c))
+               (error "Tests failed: ~A" (component-name c)))))
