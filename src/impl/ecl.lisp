@@ -57,6 +57,14 @@
   "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
   `(mp:with-local-interrupts ,@body))
 
+(defmacro %with-local-interrupts (&body body)
+  "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
+  `(mp:with-local-interrupts ,@body))
+
+(defun %debugger-hook-variables ()
+  "The variables INVOKE-DEBUGGER calls, first to last."
+  '(ext:*invoke-debugger-hook* *debugger-hook*))
+
 (defun %ns-make (name count) (mp:make-semaphore :name name :count count))
 
 (defun %ns-signal (semaphore n) (mp:signal-semaphore semaphore n))

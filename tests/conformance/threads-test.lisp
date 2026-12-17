@@ -244,3 +244,21 @@
       (ok (< seconds 10)))
     (ok (a:atomic-flag-value cleaned) "unwind-protect cleanup ran")
     (ng (thread-alive-p thread))))
+
+(deftest signal-of-an-error-with-no-handler-returns
+  ;; #5: SIGNAL returns NIL when nothing handles the condition (CLHS)
+  (ok (eq :survived
+          (join-thread (make-thread (lambda ()
+                                      (signal 'simple-error :format-control "just signalled")
+                                      :survived)
+                                    :name "conformance signaller")
+                       :timeout *long*)))
+  (let ((c (handler-case (progn (join-thread (make-thread (lambda ()
+                                                            (error "really failed")
+                                                            :survived)
+                                                          :name "conformance failer")
+                                             :timeout *long*)
+                           nil)
+             (thread-failed (c) c))))
+    (ok (typep c 'thread-failed) "ERROR still ends the thread")
+    (ok (and c (typep (thread-failed-cause c) 'simple-error)) "with the cause")))

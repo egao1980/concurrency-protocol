@@ -1,5 +1,5 @@
 (defsystem "concurrency-protocol"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL and ABCL"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -24,7 +24,7 @@
 ;;; backend can run them as a conformance suite:
 ;;;   (rove:run "concurrency-protocol/conformance")
 (defsystem "concurrency-protocol/conformance"
-  :depends-on ("concurrency-protocol" "atomic-protocol" "rove")
+  :depends-on ("concurrency-protocol" (:version "atomic-protocol" "0.1.3") "rove")
   :pathname "tests/conformance"
   :serial t
   :components ((:file "package")

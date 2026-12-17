@@ -130,3 +130,16 @@
     (ok (= (a:atomic-integer-value consumed) items))
     (ok (= (a:atomic-integer-value sum) (* (floor *threads* 2) (/ (* 200 201) 2))))
     (ok (null queue))))
+
+(deftest destroy-thread-during-condition-wait-frees-the-lock
+  ;; #4: CONDITION-WAIT re-locks in a protected cleanup, WITH-LOCK releases
+  (if (eq (concurrency-implementation) :abcl)
+      (skip "ABCL has no without-interrupts")
+      (let ((cv (make-condition-variable)))
+        (multiple-value-bind (leaks stuck)
+            (destroy-mid-loop-leaks
+             200 (lambda (lock)
+                   (with-lock (lock)
+                     (condition-wait cv lock :timeout 0.0005))))
+          (ok (zerop leaks)
+              (format nil "every lock free after the join (~D destroys missed, #6)" stuck))))))

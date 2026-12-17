@@ -30,3 +30,7 @@
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ nil)
 (defmacro %allow-interrupts (&body body) `(progn ,@body))
+
+(defmacro %with-local-interrupts (&body body) `(progn ,@body))
+
+(defun %debugger-hook-variables () '(*debugger-hook*))

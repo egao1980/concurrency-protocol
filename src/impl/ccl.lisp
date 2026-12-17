@@ -56,3 +56,11 @@
 (defmacro %allow-interrupts (&body body)
   "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
   `(ccl:with-interrupts-enabled ,@body))
+
+(defmacro %with-local-interrupts (&body body)
+  "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
+  `(ccl:with-interrupts-enabled ,@body))
+
+(defun %debugger-hook-variables ()
+  "The variables INVOKE-DEBUGGER calls, first to last."
+  '(*debugger-hook*))

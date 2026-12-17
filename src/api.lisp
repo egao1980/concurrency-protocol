@@ -164,17 +164,23 @@
              (let ((*destroy-tag* thread))
                (unless (%thread-destroy-requested thread)
                  (block run
-                   (handler-bind ((error (lambda (e)
-                                           (setf cause e state :failed)
-                                           (return-from run))))
-                     (progv symbols bound-values
-                       ;; from here on interrupts go to the native thread
-                       (dolist (early (%with-guard ((%thread-guard thread))
-                                        (setf (%thread-started thread) t)
-                                        (shiftf (%thread-pending thread) '())))
-                         (funcall early))
-                       (setf results (multiple-value-list (funcall function))
-                             state :done)))))))
+                   ;; an error fails the thread only where it would enter the debugger:
+                   ;; a SIGNAL nobody handles returns NIL (#5)
+                   (let* ((hook (lambda (condition hook)
+                                  (declare (ignore hook))
+                                  (when (typep condition 'error)
+                                    (setf cause condition state :failed)
+                                    (return-from run))))
+                          (hooks (%debugger-hook-variables)))
+                     (progv hooks (mapcar (constantly hook) hooks)
+                       (progv symbols bound-values
+                         ;; from here on interrupts go to the native thread
+                         (dolist (early (%with-guard ((%thread-guard thread))
+                                          (setf (%thread-started thread) t)
+                                          (shiftf (%thread-pending thread) '())))
+                           (funcall early))
+                         (setf results (multiple-value-list (funcall function))
+                               state :done))))))))
         (%finish thread native state results cause)))))
 
 (define-operator threadp (object)
@@ -431,23 +437,27 @@ wait). LOCK-ALREADY-OWNED when this thread holds a plain LOCK."
          (entry (%held-count lock me)))
     (when (and (plusp entry) (not (%recursive-lock-p lock)))
       (error 'lock-already-owned :lock lock))
-    ;; the cleanup reads the hold count, so no window can leak a hold
-    (unwind-protect
-         (progn
-           (loop (when (%take lock me (not (%immediate-p timeout)) timeout)
-                   (return))
-                 (restart-case (error 'lock-timeout :lock lock :seconds timeout)
-                   (retry ()
-                     :report "Wait for the lock again, with the same timeout.")
-                   (use-value (value)
-                     :report "Return a value from WITH-LOCK without running its body."
-                     :interactive (lambda ()
-                                    (format *query-io* "Value: ")
-                                    (force-output *query-io*)
-                                    (list (read *query-io*)))
-                     (return-from call-with-lock value))))
-           (funcall function))
-      (%release-above lock me entry))))
+    ;; WITH-MUTEX's shape (#4): interrupts are deferred except while waiting
+    ;; and in the body, so an unwind (DESTROY-THREAD) can neither land between
+    ;; a grab and its record nor cut the release short. The cleanup reads
+    ;; the hold count, so no window can leak a hold.
+    (%without-interrupts
+      (unwind-protect
+           (%with-local-interrupts
+            (loop (when (%take lock me (not (%immediate-p timeout)) timeout)
+                    (return))
+                  (restart-case (error 'lock-timeout :lock lock :seconds timeout)
+                    (retry ()
+                      :report "Wait for the lock again, with the same timeout.")
+                    (use-value (value)
+                      :report "Return a value from WITH-LOCK without running its body."
+                      :interactive (lambda ()
+                                     (format *query-io* "Value: ")
+                                     (force-output *query-io*)
+                                     (list (read *query-io*)))
+                      (return-from call-with-lock value))))
+            (funcall function))
+        (%release-above lock me entry)))))
 
 (defmacro with-lock ((lock &key timeout) &body body)
   "Run BODY holding LOCK. :TIMEOUT runs out → LOCK-TIMEOUT (restarts RETRY, USE-VALUE)."
@@ -545,18 +555,21 @@ runs out; LOCK is held again either way, and on a non-local exit."
         (holds 0))
     (when (zerop (%held-count lock me))
       (error 'lock-not-owned :lock lock))
-    (unwind-protect
-         ;; the token is queued before LOCK is let go: no lost notify
-         (%guarded-wait (%cv-guard condition-variable)
-                        (lambda ()
-                          (values :wait (%enqueue (%cv-waiters condition-variable) me)))
-                        (%deadline timeout)
-                        :before-park (lambda ()
-                                       (%without-interrupts
-                                         (setf holds (%release-all lock))))
-                        :on-granted-unwind (lambda () (%notify condition-variable 1)))
-      (when (plusp holds)
-        (%relock lock me holds)))))
+    ;; the re-lock runs in a cleanup an interrupt cannot cut short (#4)
+    (%without-interrupts
+      (unwind-protect
+           (%with-local-interrupts
+            ;; the token is queued before LOCK is let go: no lost notify
+            (%guarded-wait (%cv-guard condition-variable)
+                           (lambda ()
+                             (values :wait (%enqueue (%cv-waiters condition-variable) me)))
+                           (%deadline timeout)
+                           :before-park (lambda ()
+                                          (%without-interrupts
+                                            (setf holds (%release-all lock))))
+                           :on-granted-unwind (lambda () (%notify condition-variable 1))))
+        (when (plusp holds)
+          (%relock lock me holds))))))
 
 (define-operator condition-notify (condition-variable)
   "Wake at least one waiter. The lock is not needed."

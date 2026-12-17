@@ -4,7 +4,7 @@ Portable threads, locks, semaphores and condition variables for cl-stack,
 written per Lisp for SBCL, CCL, ECL and ABCL (no bordeaux-threads).
 Atomics and CAS stay in [atomic-protocol](https://github.com/egao1980/atomic-protocol).
 
-Status: **0.1.0, alpha**. The API is in the
+Status: **0.1.1, alpha**. The API is in the
 [capability brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/concurrency.md)
 and the tests in `tests/` (egao1980/cl-stack#883).
 
@@ -31,6 +31,13 @@ signal `unsupported-implementation` from every operator.
   (lambda () (stack-concurrency:with-lock (*lock* :timeout 5) :done))
   :name "worker"))
 ```
+
+## Changes
+
+### 0.1.1
+
+- `with-lock` and `condition-wait` follow SBCL's `with-mutex` shape: interrupts are deferred except while waiting and in the body, so `destroy-thread` can no longer leave a lock held by a dead thread (#4). Not on ABCL, which has no `without-interrupts`.
+- A thread fails only when an error would reach the debugger: `(signal <error>)` with no handler returns NIL, as in CLHS (#5). `error` still ends the thread with `thread-failed` and the cause.
 
 Tests: `cl-repo test`. Conformance cases alone: `(rove:run "concurrency-protocol/conformance")`.
 

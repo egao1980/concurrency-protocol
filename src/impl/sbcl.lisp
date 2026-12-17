@@ -53,8 +53,18 @@
 (defconstant +native-semaphores+ t)
 
 (defmacro %allow-interrupts (&body body)
-  "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
+  "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) so that its own
+wait may take interrupts; they stay deferred around it (SBCL's
+ALLOW-WITH-INTERRUPTS, as WITH-MUTEX does around GRAB-MUTEX)."
+  `(sb-sys:allow-with-interrupts ,@body))
+
+(defmacro %with-local-interrupts (&body body)
+  "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
   `(sb-sys:with-local-interrupts ,@body))
+
+(defun %debugger-hook-variables ()
+  "The variables INVOKE-DEBUGGER calls, first to last."
+  '(sb-ext:*invoke-debugger-hook* *debugger-hook*))
 
 (defun %nl-make (name) (sb-thread:make-mutex :name name))
 
