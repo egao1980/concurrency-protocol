@@ -74,6 +74,14 @@ Callers loop until their deadline, so a short return is a spurious wake-up."
 (defmacro %allow-interrupts (&body body)
   `(progn ,@body))
 
+(defmacro %with-local-interrupts (&body body)
+  "No without-interrupts here: just BODY."
+  `(progn ,@body))
+
+(defun %debugger-bindings (hook)
+  "→ (values variables values) that make INVOKE-DEBUGGER call HOOK first."
+  (values '(*debugger-hook*) (list hook)))
+
 (defun %sliced (try-slice seconds)
   "Call (TRY-SLICE nanos) until it returns true (→ T) or SECONDS pass (→ NIL).
 SECONDS NIL: no limit; 0: one try that does not wait."

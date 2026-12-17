@@ -252,3 +252,44 @@
     (ok (= (+ (car cell) (a:atomic-integer-value misses))
            (* *threads* (floor *iterations* 4)))
         "every attempt either got the lock or timed out")))
+
+(defun destroy-mid-loop-leaks (rounds body)
+  "ROUNDS times: a thread loops (FUNCALL BODY lock) on a fresh lock until
+destroyed; join it. → (values locks-another-thread-could-not-take-after
+threads-that-did-not-end). A thread the destroy missed is stopped by a flag."
+  (let ((leaks 0)
+        (stuck 0)
+        (deadline (+ (now) 60)))
+    (dotimes (i rounds)
+      (let* ((lock (make-lock :name "conformance doomed lock"))
+             (started (a:make-atomic-flag))
+             (stop (a:make-atomic-flag))
+             (thread (make-thread (lambda ()
+                                    (a:atomic-flag-test-and-set started)
+                                    (loop until (a:atomic-flag-value stop)
+                                          do (funcall body lock)))
+                                  :name "conformance lock loop")))
+        (wait-until (lambda () (a:atomic-flag-value started)))
+        (destroy-thread thread)
+        (handler-case (join-thread thread :timeout 5)
+          (thread-failed () nil)
+          (join-timeout ()
+            (incf stuck)
+            (a:atomic-flag-test-and-set stop)
+            (handler-case (join-thread thread :timeout *long*)
+              (error () nil))))
+        (unless (try-from-other-thread lock)
+          (incf leaks))
+        (when (> (now) deadline) (return))))
+    (values leaks stuck)))
+
+(deftest destroy-thread-during-with-lock-frees-the-lock
+  ;; #4: the unwind of DESTROY-THREAD must not skip WITH-LOCK's release
+  (if (eq (concurrency-implementation) :abcl)
+      (skip "ABCL has no without-interrupts")
+      (let ((count (list 0)))
+        (multiple-value-bind (leaks stuck)
+            (destroy-mid-loop-leaks
+             500 (lambda (lock) (with-lock (lock) (incf (car count)))))
+          (ok (zerop leaks)
+              (format nil "every lock free after the join (~D destroys missed, #6)" stuck))))))
