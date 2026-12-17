@@ -3,7 +3,7 @@
 ;;;; Kernel every Lisp supplies (enough on its own: the grant tokens below
 ;;;; build locks, semaphores, condition variables and joins from it):
 ;;;;   +supported+ %implementation %without-interrupts %allow-interrupts
-;;;;   %with-local-interrupts %debugger-hook-variables
+;;;;   %with-local-interrupts %debugger-bindings
 ;;;;   %make-guard %with-guard  %make-parker %park %unpark
 ;;;;   %spawn %current-native %native-threads %native-alive-p %native-name
 ;;;;   %interrupt %native-kill %yield %make-weak-table

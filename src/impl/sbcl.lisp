@@ -62,9 +62,9 @@ ALLOW-WITH-INTERRUPTS, as WITH-MUTEX does around GRAB-MUTEX)."
   "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
   `(sb-sys:with-local-interrupts ,@body))
 
-(defun %debugger-hook-variables ()
-  "The variables INVOKE-DEBUGGER calls, first to last."
-  '(sb-ext:*invoke-debugger-hook* *debugger-hook*))
+(defun %debugger-bindings (hook)
+  "→ (values variables values) that make INVOKE-DEBUGGER call HOOK first."
+  (values '(sb-ext:*invoke-debugger-hook* *debugger-hook*) (list hook hook)))
 
 (defun %nl-make (name) (sb-thread:make-mutex :name name))
 

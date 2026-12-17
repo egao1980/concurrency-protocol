@@ -61,6 +61,9 @@
   "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
   `(ccl:with-interrupts-enabled ,@body))
 
-(defun %debugger-hook-variables ()
-  "The variables INVOKE-DEBUGGER calls, first to last."
-  '(*debugger-hook*))
+(defun %debugger-bindings (hook)
+  "→ (values variables values) that make an unhandled error call HOOK. CCL's
+break loop skips *DEBUGGER-HOOK* in batch mode (--batch) or when
+*BREAK-ON-ERRORS* is false, so the thread binds both."
+  (values '(*debugger-hook* ccl:*break-on-errors* ccl::*batch-flag*)
+          (list hook t nil)))

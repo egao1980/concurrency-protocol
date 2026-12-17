@@ -166,21 +166,21 @@
                  (block run
                    ;; an error fails the thread only where it would enter the debugger:
                    ;; a SIGNAL nobody handles returns NIL (#5)
-                   (let* ((hook (lambda (condition hook)
-                                  (declare (ignore hook))
-                                  (when (typep condition 'error)
-                                    (setf cause condition state :failed)
-                                    (return-from run))))
-                          (hooks (%debugger-hook-variables)))
-                     (progv hooks (mapcar (constantly hook) hooks)
-                       (progv symbols bound-values
-                         ;; from here on interrupts go to the native thread
-                         (dolist (early (%with-guard ((%thread-guard thread))
-                                          (setf (%thread-started thread) t)
-                                          (shiftf (%thread-pending thread) '())))
-                           (funcall early))
-                         (setf results (multiple-value-list (funcall function))
-                               state :done))))))))
+                   (let ((hook (lambda (condition hook)
+                                 (declare (ignore hook))
+                                 (when (typep condition 'error)
+                                   (setf cause condition state :failed)
+                                   (return-from run)))))
+                     (multiple-value-bind (hook-variables hook-values) (%debugger-bindings hook)
+                       (progv hook-variables hook-values
+                         (progv symbols bound-values
+                           ;; from here on interrupts go to the native thread
+                           (dolist (early (%with-guard ((%thread-guard thread))
+                                            (setf (%thread-started thread) t)
+                                            (shiftf (%thread-pending thread) '())))
+                             (funcall early))
+                           (setf results (multiple-value-list (funcall function))
+                                 state :done)))))))))
         (%finish thread native state results cause)))))
 
 (define-operator threadp (object)

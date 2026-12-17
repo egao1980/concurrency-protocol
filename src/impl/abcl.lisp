@@ -78,9 +78,9 @@ Callers loop until their deadline, so a short return is a spurious wake-up."
   "No without-interrupts here: just BODY."
   `(progn ,@body))
 
-(defun %debugger-hook-variables ()
-  "The variables INVOKE-DEBUGGER calls, first to last."
-  '(*debugger-hook*))
+(defun %debugger-bindings (hook)
+  "→ (values variables values) that make INVOKE-DEBUGGER call HOOK first."
+  (values '(*debugger-hook*) (list hook)))
 
 (defun %sliced (try-slice seconds)
   "Call (TRY-SLICE nanos) until it returns true (→ T) or SECONDS pass (→ NIL).

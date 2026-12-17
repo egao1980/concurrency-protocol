@@ -33,4 +33,4 @@
 
 (defmacro %with-local-interrupts (&body body) `(progn ,@body))
 
-(defun %debugger-hook-variables () '(*debugger-hook*))
+(defun %debugger-bindings (hook) (values '(*debugger-hook*) (list hook)))

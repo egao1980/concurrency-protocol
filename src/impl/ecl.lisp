@@ -61,9 +61,9 @@
   "Lexically inside %WITHOUT-INTERRUPTS: run BODY with interrupts enabled."
   `(mp:with-local-interrupts ,@body))
 
-(defun %debugger-hook-variables ()
-  "The variables INVOKE-DEBUGGER calls, first to last."
-  '(ext:*invoke-debugger-hook* *debugger-hook*))
+(defun %debugger-bindings (hook)
+  "→ (values variables values) that make INVOKE-DEBUGGER call HOOK first."
+  (values '(ext:*invoke-debugger-hook* *debugger-hook*) (list hook hook)))
 
 (defun %ns-make (name count) (mp:make-semaphore :name name :count count))
 
