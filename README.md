@@ -1,10 +1,10 @@
 # concurrency-protocol
 
 Portable threads, locks, semaphores and condition variables for cl-stack,
-written per Lisp for SBCL, CCL, ECL and ABCL (no bordeaux-threads).
+written per Lisp for SBCL, CCL, ECL, ABCL and Miser (no bordeaux-threads).
 Atomics and CAS stay in [atomic-protocol](https://github.com/egao1980/atomic-protocol).
 
-Status: **0.1.1, alpha**. The API is in the
+Status: **0.2.0, alpha**. The API is in the
 [capability brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/concurrency.md)
 and the tests in `tests/` (egao1980/cl-stack#883).
 
@@ -15,11 +15,11 @@ condition variables and joins from grant tokens: a waiter parks on a token,
 and whoever frees the resource hands it over under the guard. Where a Lisp
 has the exact operation, locks and semaphores use its native object instead:
 
-| | SBCL | CCL | ECL | ABCL |
-|---|---|---|---|---|
-| locks | native | tokens | tokens | native |
-| semaphores | native | tokens | native | native |
-| condition variables, joins | tokens | tokens | tokens | tokens |
+| | SBCL | CCL | ECL | ABCL | Miser |
+|---|---|---|---|---|---|
+| locks | native | tokens | tokens | native | native |
+| semaphores | native | tokens | native | native | native |
+| condition variables, joins | tokens | tokens | tokens | tokens | tokens |
 
 A new Lisp needs only the kernel. Lisps without one load the system and
 signal `unsupported-implementation` from every operator.
@@ -33,6 +33,10 @@ signal `unsupported-implementation` from every operator.
 ```
 
 ## Changes
+
+### 0.2.0
+
+- Miser kernel (`src/impl/miser.lisp`) on `MISER-THREAD`, which Miser ships: native mutexes and semaphores, the SBCL shape. The conformance suite passes on Miser (#8). The system depends on `miser-thread` on Miser only.
 
 ### 0.1.1
 
