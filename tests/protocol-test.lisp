@@ -4,8 +4,8 @@
 ;;; reports. The behaviour cases are in concurrency-protocol/conformance.
 
 (deftest implementation-keyword
-  (ok (member (concurrency-implementation) '(:sbcl :ccl :ecl :abcl))
-      "this suite runs on SBCL, CCL, ECL and ABCL"))
+  (ok (member (concurrency-implementation) '(:sbcl :ccl :ecl :abcl :miser))
+      "this suite runs on SBCL, CCL, ECL, ABCL and Miser"))
 
 (deftest nickname
   (ok (eq (find-package '#:stack-concurrency) (find-package '#:concurrency-protocol))))

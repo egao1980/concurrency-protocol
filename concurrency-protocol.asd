@@ -1,8 +1,10 @@
 (defsystem "concurrency-protocol"
-  :version "0.1.1"
-  :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL and ABCL"
+  :version "0.2.0"
+  :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL, ABCL and Miser"
   :author "Nikolai Matiushev"
   :license "MIT"
+  :depends-on
+  ((:feature :miser "miser-thread"))
   :pathname "src"
   :serial t
   :components ((:file "package")
@@ -13,9 +15,10 @@
                              (:file "ccl" :if-feature :ccl)
                              (:file "ecl" :if-feature (:and :ecl :threads))
                              (:file "abcl" :if-feature :abcl)
+                             (:file "miser" :if-feature :miser)
                              (:file "unsupported"
                               :if-feature (:not (:or (:and :sbcl :sb-thread) :ccl
-                                                     (:and :ecl :threads) :abcl)))))
+                                                     (:and :ecl :threads) :abcl :miser)))))
                (:file "common")
                (:file "api"))
   :in-order-to ((test-op (test-op "concurrency-protocol/tests"))))
