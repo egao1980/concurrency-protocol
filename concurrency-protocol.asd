@@ -27,7 +27,7 @@
 ;;; backend can run them as a conformance suite:
 ;;;   (rove:run "concurrency-protocol/conformance")
 (defsystem "concurrency-protocol/conformance"
-  :depends-on ("concurrency-protocol" (:version "atomic-protocol" "0.1.3") "rove")
+  :depends-on ("concurrency-protocol" (:version "atomic-protocol" "0.1.3") (:version "rove" "0.15.1"))
   :pathname "tests/conformance"
   :serial t
   :components ((:file "package")
@@ -39,7 +39,7 @@
                (:file "condition-variables-test")))
 
 (defsystem "concurrency-protocol/tests"
-  :depends-on ("concurrency-protocol" "concurrency-protocol/conformance" "rove")
+  :depends-on ("concurrency-protocol" "concurrency-protocol/conformance" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
