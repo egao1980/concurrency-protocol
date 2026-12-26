@@ -62,4 +62,5 @@
    #:thread-failed-thread
    #:thread-failed-cause
    ;; restarts (besides CLHS use-value)
-   #:retry))
+   #:retry
+   #:make-weak-hash-table))

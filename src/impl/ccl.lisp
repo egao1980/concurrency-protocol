@@ -63,7 +63,9 @@ Any later signal runs the whole queue, so signal again, for at most about
 
 (defun %yield () (ccl:process-allow-schedule))
 
-(defun %make-weak-table () (make-hash-table :test 'eq :weak :key))
+(defun %make-weak-table (test weakness)
+  ;; CCL has weak keys for EQ tables only, weak values for every test
+  (make-hash-table :test test :weak weakness))
 
 ;;; No native fast paths: CCL has no timed lock grab and hides semaphore
 ;;; counts, so locks and semaphores use the grant tokens in common.lisp.

@@ -113,7 +113,7 @@
 
 (defvar *registry-guard* (%make-guard "concurrency-protocol registry"))
 
-(defvar *registry* (%make-weak-table)
+(defvar *registry* (%make-weak-table 'eq :key)
   "Native thread → THREAD object. Guarded by *REGISTRY-GUARD*.")
 
 (defun %register (thread native)
@@ -584,3 +584,19 @@ runs out; LOCK is held again either way, and on a non-local exit."
   (%with-guard ((%cv-guard condition-variable))
     (%notify condition-variable nil))
   nil)
+
+;;; Weak hash tables
+
+(define-operator make-weak-hash-table (&key (weakness :value)
+                                            (test (if (eq weakness :key) 'eq 'eql)))
+  "→ a CL hash table that drops an entry once nothing else references its
+value (:WEAKNESS :VALUE) or its key (:KEY, only with :TEST EQ). TEST is EQ,
+EQL, EQUAL or EQUALP. A collection drops entries at some later time, so
+GETHASH may still find one. An entry whose key references its value, or the
+other way round, may stay for good. The table has no lock: threads that
+share it need one."
+  (check-type weakness (member :key :value))
+  (if (eq weakness :key)
+      (check-type test (eql eq))
+      (check-type test (member eq eql equal equalp)))
+  (%make-weak-table test weakness))

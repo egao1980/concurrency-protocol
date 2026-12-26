@@ -45,7 +45,8 @@
 
 (defun %yield () (sb-thread:thread-yield))
 
-(defun %make-weak-table () (make-hash-table :test 'eq :weakness :key))
+(defun %make-weak-table (test weakness)
+  (make-hash-table :test test :weakness weakness))
 
 ;;; Native fast paths: SBCL has a timed mutex grab and an exact-count semaphore.
 

@@ -25,7 +25,9 @@
   (%unsupported '%interrupt))
 (defun %native-kill (native) (declare (ignore native)) (%unsupported '%native-kill))
 (defun %yield () (%unsupported '%yield))
-(defun %make-weak-table () (make-hash-table :test 'eq))
+(defun %make-weak-table (test weakness)
+  (declare (ignore weakness))
+  (make-hash-table :test test))
 
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ nil)
