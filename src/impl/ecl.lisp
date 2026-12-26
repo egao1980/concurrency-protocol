@@ -45,7 +45,8 @@
 
 (defun %yield () (mp:process-yield))
 
-(defun %make-weak-table () (make-hash-table :test 'eq :weakness :key))
+(defun %make-weak-table (test weakness)
+  (make-hash-table :test test :weakness weakness))
 
 ;;; Native semaphores (timed wait, exact count). No timed lock grab
 ;;; (mp:get-lock takes no timeout), so locks use the grant tokens.

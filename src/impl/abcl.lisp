@@ -62,7 +62,8 @@ Callers loop until their deadline, so a short return is a spurious wake-up."
 
 (defun %yield () (threads:yield))
 
-(defun %make-weak-table () (make-hash-table :test 'eq :weakness :key))
+(defun %make-weak-table (test weakness)
+  (make-hash-table :test test :weakness weakness))
 
 ;;; Native fast paths: java.util.concurrent ReentrantLock (timed tryLock)
 ;;; and Semaphore (timed tryAcquire, availablePermits). Waits run in slices

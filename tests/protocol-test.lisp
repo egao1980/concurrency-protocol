@@ -7,6 +7,17 @@
   (ok (member (concurrency-implementation) '(:sbcl :ccl :ecl :abcl :miser))
       "this suite runs on SBCL, CCL, ECL, ABCL and Miser"))
 
+(deftest features-per-implementation
+  ;; the README table
+  (destructuring-bind (locks semaphores)
+      (ecase (concurrency-implementation)
+        ((:sbcl :abcl :miser) '(:native :native))
+        (:ccl '(:tokens :tokens))
+        (:ecl '(:tokens :native)))
+    (ok (equal (list :locks locks :semaphores semaphores
+                     :condition-variables :tokens :joins :tokens)
+               (concurrency-features)))))
+
 (deftest nickname
   (ok (eq (find-package '#:stack-concurrency) (find-package '#:concurrency-protocol))))
 
@@ -48,3 +59,24 @@
 
 (deftest thread-failed-cause-defaults-to-nil
   (ok (null (thread-failed-cause (make-condition 'thread-failed :thread nil)))))
+
+(defun start-foreign-thread (function)
+  "Start a thread the way code without this library does."
+  #+sbcl (sb-thread:make-thread function)
+  #+ccl (ccl:process-run-function "foreign" function)
+  #+ecl (mp:process-run-function "foreign" function)
+  #+abcl (threads:make-thread function)
+  #+miser (miser-thread:make-thread function))
+
+(deftest finished-foreign-threads-are-collected
+  ;; #13: their THREAD object must not stay in the library
+  (let ((threads (make-weak-hash-table :test 'eql :weakness :value))
+        (done (make-semaphore)))
+    (dotimes (i 500)
+      (let ((i i))
+        (start-foreign-thread (lambda ()
+                                (setf (gethash i threads) (current-thread))
+                                (signal-semaphore done))))
+      ;; one thread at a time writes the table
+      (wait-on-semaphore done :timeout 10))
+    (ok (cons-until (lambda () (< (hash-table-count threads) 50))))))

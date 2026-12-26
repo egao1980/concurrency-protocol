@@ -100,8 +100,17 @@
   "Alist (SYMBOL . VALUE) bound in every new thread; MAKE-THREAD's :INITIAL-BINDINGS win.")
 
 (define-operator concurrency-implementation ()
-  "→ :SBCL, :CCL, :ECL or :ABCL."
+  "→ :SBCL, :CCL, :ECL, :ABCL or :MISER."
   (%implementation))
+
+(define-operator concurrency-features ()
+  "→ a fresh plist (:LOCKS how :SEMAPHORES how :CONDITION-VARIABLES how
+:JOINS how). How is :NATIVE where the operations use the Lisp's own object,
+:TOKENS where they run on this library's grant tokens."
+  (list :locks (%native-or +native-locks+ :native :tokens)
+        :semaphores (%native-or +native-semaphores+ :native :tokens)
+        :condition-variables :tokens
+        :joins :tokens))
 
 ;;; Threads
 
@@ -113,17 +122,23 @@
 
 (defvar *registry-guard* (%make-guard "concurrency-protocol registry"))
 
-(defvar *registry* (%make-weak-table)
-  "Native thread → THREAD object. Guarded by *REGISTRY-GUARD*.")
+(defvar *registry* (%make-weak-table 'eq #+ccl :value #-ccl :key-and-value)
+  "Native thread → THREAD object. Guarded by *REGISTRY-GUARD*. An entry stays
+from the spawn until nobody uses the THREAD object: ALL-THREADS may still see
+the native thread of one that has ended (#12). The two reference each other,
+so ABCL needs both weak to drop an entry (#13); CCL has no such table and
+drops it with weak values alone.")
 
-(defun %register (thread native)
-  (%with-guard (*registry-guard*)
-    (setf (gethash native *registry*) thread)))
-
-(defun %unregister (thread native)
-  (%with-guard (*registry-guard*)
-    (when (eq (gethash native *registry*) thread)
-      (remhash native *registry*))))
+(defun %spawn-registered (thread thunk)
+  "Start THUNK in a native thread for THREAD. Under the registry guard, so that
+ALL-THREADS never sees the native thread without its THREAD object."
+  (let ((failure nil))
+    (%with-guard (*registry-guard*)
+      (handler-case (let ((native (%spawn (%thread-name thread) thunk)))
+                      (setf (%thread-native thread) native
+                            (gethash native *registry*) thread))
+        (error (condition) (setf failure condition))))
+    (when failure (error failure))))
 
 (defun %native-label (native)
   (let ((name (%native-name native)))
@@ -138,7 +153,7 @@
         (setf (%thread-native thread) native
               (gethash native *registry*) thread))))
 
-(defun %finish (thread native state results cause)
+(defun %finish (thread state results cause)
   "Store how THREAD ended and wake every joiner."
   (%without-interrupts
     (%with-guard ((%thread-guard thread))
@@ -146,19 +161,16 @@
             (%thread-cause thread) cause
             (%thread-state thread) state)
       (loop for token = (%dequeue (%thread-joiners thread))
-            while token do (%grant token)))
-    (%unregister thread native)))
+            while token do (%grant token)))))
 
 (defun %trampoline (thread function symbols bound-values)
   (lambda ()
     (let ((*self* thread)
-          (native (%current-native))
           (state :destroyed)
           (results nil)
           (cause nil))
-      (%with-guard ((%thread-guard thread))
-        (setf (%thread-native thread) native))
-      (%register thread native)
+      ;; MAKE-THREAD stores the same object, maybe only later
+      (setf (%thread-native thread) (%current-native))
       (unwind-protect
            (catch thread
              (let ((*destroy-tag* thread))
@@ -181,7 +193,7 @@
                              (funcall early))
                            (setf results (multiple-value-list (funcall function))
                                  state :done)))))))))
-        (%finish thread native state results cause)))))
+        (%finish thread state results cause)))))
 
 (define-operator threadp (object)
   (%threadp object))
@@ -193,17 +205,11 @@ which win. → the thread"
   (check-type function (or function symbol))
   (check-type name (or null string))
   (check-type initial-bindings list)
-  (let* ((bindings (remove-duplicates (append initial-bindings *default-special-bindings*)
-                                      :key #'car :from-end t))
-         (thread (%make-thread-object (or name "Anonymous thread")))
-         (native (%spawn (%thread-name thread)
-                         (%trampoline thread function
-                                      (mapcar #'car bindings) (mapcar #'cdr bindings)))))
-    (%with-guard ((%thread-guard thread))
-      (unless (%thread-native thread)
-        (setf (%thread-native thread) native)))
-    (when (eq (%thread-state thread) :running)
-      (%register thread native))
+  (let ((bindings (remove-duplicates (append initial-bindings *default-special-bindings*)
+                                     :key #'car :from-end t))
+        (thread (%make-thread-object (or name "Anonymous thread"))))
+    (%spawn-registered thread (%trampoline thread function
+                                           (mapcar #'car bindings) (mapcar #'cdr bindings)))
     thread))
 
 (defun %await-end (thread timeout)
@@ -584,3 +590,19 @@ runs out; LOCK is held again either way, and on a non-local exit."
   (%with-guard ((%cv-guard condition-variable))
     (%notify condition-variable nil))
   nil)
+
+;;; Weak hash tables
+
+(define-operator make-weak-hash-table (&key (weakness :value)
+                                            (test (if (eq weakness :key) 'eq 'eql)))
+  "→ a CL hash table that drops an entry once nothing else references its
+value (:WEAKNESS :VALUE) or its key (:KEY, only with :TEST EQ). TEST is EQ,
+EQL, EQUAL or EQUALP. A collection drops entries at some later time, so
+GETHASH may still find one. An entry whose key references its value, or the
+other way round, may stay for good. The table has no lock: threads that
+share it need one."
+  (check-type weakness (member :key :value))
+  (if (eq weakness :key)
+      (check-type test (eql eq))
+      (check-type test (member eq eql equal equalp)))
+  (%make-weak-table test weakness))

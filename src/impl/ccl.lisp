@@ -34,10 +34,28 @@
 
 (defun %native-name (native) (ccl:process-name native))
 
+(defun %no-op () nil)
+
 (defun %interrupt (native function)
-  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended."
-  (handler-case (progn (ccl:process-interrupt native function) t)
-    (error () nil)))
+  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended.
+CCL queues FUNCTION and signals NATIVE, but loses the signal when it lands
+while an UNWIND-PROTECT or a binding of the interrupt level unwinds (#6).
+Any later signal runs the whole queue, so signal again, for at most about
+50 ms, until FUNCTION has started."
+  (let ((started nil))
+    (handler-case
+        (progn
+          (ccl:process-interrupt native (lambda ()
+                                          (setf started t)
+                                          (funcall function)))
+          (ccl:process-allow-schedule)
+          (loop repeat 50
+                until (or started (ccl:process-exhausted-p native))
+                do (sleep 0.001)
+                   (unless started
+                     (ccl:process-interrupt native #'%no-op)))
+          t)
+      (error () nil))))
 
 (defun %native-kill (native)
   (handler-case (progn (ccl:process-kill native) t)
@@ -45,7 +63,9 @@
 
 (defun %yield () (ccl:process-allow-schedule))
 
-(defun %make-weak-table () (make-hash-table :test 'eq :weak :key))
+(defun %make-weak-table (test weakness)
+  ;; CCL has weak keys for EQ tables only, weak values for every test
+  (make-hash-table :test test :weak weakness))
 
 ;;; No native fast paths: CCL has no timed lock grab and hides semaphore
 ;;; counts, so locks and semaphores use the grant tokens in common.lisp.

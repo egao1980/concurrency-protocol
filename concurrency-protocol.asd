@@ -1,5 +1,5 @@
 (defsystem "concurrency-protocol"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL, ABCL and Miser"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -36,7 +36,8 @@
                (:file "bindings-test")
                (:file "locks-test")
                (:file "semaphores-test")
-               (:file "condition-variables-test")))
+               (:file "condition-variables-test")
+               (:file "weak-tables-test")))
 
 (defsystem "concurrency-protocol/tests"
   :depends-on ("concurrency-protocol" "concurrency-protocol/conformance" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))

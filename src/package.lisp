@@ -4,6 +4,7 @@
   (:export
    ;; implementation
    #:concurrency-implementation
+   #:concurrency-features
    ;; threads
    #:thread
    #:threadp
@@ -44,6 +45,8 @@
    #:condition-wait
    #:condition-notify
    #:condition-broadcast
+   ;; weak hash tables
+   #:make-weak-hash-table
    ;; conditions
    #:concurrency-error
    #:unsupported-implementation
