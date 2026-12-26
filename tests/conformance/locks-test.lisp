@@ -285,11 +285,23 @@ threads-that-did-not-end). A thread the destroy missed is stopped by a flag."
 
 (deftest destroy-thread-during-with-lock-frees-the-lock
   ;; #4: the unwind of DESTROY-THREAD must not skip WITH-LOCK's release
+  ;; #6: and the thread must get it at all
   (if (eq (concurrency-implementation) :abcl)
       (skip "ABCL has no without-interrupts")
       (let ((count (list 0)))
         (multiple-value-bind (leaks stuck)
             (destroy-mid-loop-leaks
              500 (lambda (lock) (with-lock (lock) (incf (car count)))))
-          (ok (zerop leaks)
-              (format nil "every lock free after the join (~D destroys missed, #6)" stuck))))))
+          (ok (zerop leaks) "every lock free after the join")
+          (ok (zerop stuck) (format nil "~D destroys missed" stuck))))))
+
+(deftest destroy-thread-ends-a-loop-over-unwind-protect
+  ;; #6 without a lock: CCL loses the most signals here
+  (let ((count 0))
+    (multiple-value-bind (leaks stuck)
+        (destroy-mid-loop-leaks
+         100 (lambda (lock)
+               (declare (ignore lock))
+               (unwind-protect (incf count) (decf count))))
+      (declare (ignore leaks))
+      (ok (zerop stuck) (format nil "~D destroys missed" stuck)))))
