@@ -65,4 +65,5 @@
    #:thread-failed-thread
    #:thread-failed-cause
    ;; restarts (besides CLHS use-value)
-   #:retry))
+   #:retry
+   #:call-with-stack-guard))

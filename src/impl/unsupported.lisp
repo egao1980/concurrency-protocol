@@ -29,6 +29,8 @@
   (declare (ignore weakness))
   (make-hash-table :test test))
 
+(defun %call-with-stack-guard (function) (declare (ignore function)) (%unsupported 'call-with-stack-guard))
+
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ nil)
 (defmacro %allow-interrupts (&body body) `(progn ,@body))

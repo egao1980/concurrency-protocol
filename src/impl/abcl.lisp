@@ -65,6 +65,56 @@ Callers loop until their deadline, so a short return is a spurious wake-up."
 (defun %make-weak-table (test weakness)
   (make-hash-table :test test :weakness weakness))
 
+(defvar *frame-stack-fields*
+  (ignore-errors
+    (mapcar (lambda (name)
+              (let ((field (java:jcall "getDeclaredField"
+                                       (java:jclass "org.armedbear.lisp.LispThread") name)))
+                (java:jcall "setAccessible" field java:+true+)
+                field))
+            '("stackPtr" "stack" "topStackSegment" "envStack")))
+  "The fields that hold a thread's Lisp frame stack, or NIL on an ABCL without
+them. A Java stack overflow can land inside ABCL's own push or pop and leave
+them damaged; the next condition in that thread then dies with a raw Java
+ClassCastException (armedbear/abcl#807, 1.9.3). ABCL has no public way to
+save and restore them. Drop this when #807 is fixed.")
+
+(defun %call-with-stack-guard (function)
+  "Run FUNCTION on a fresh frame stack and always put the caller's back, before
+any handler of the caller runs. ABCL then builds its STORAGE-CONDITION on a
+whole stack. A handler inside FUNCTION may already have met the damaged one
+and left with a raw Java error: that is signalled here."
+  ;; SPEED over DEBUG: otherwise each JCALL pushes a frame of its own on the
+  ;; stack that is being swapped.
+  (declare (optimize (speed 3) (debug 0)))
+  (if (null *frame-stack-fields*)
+      (funcall function)
+      (destructuring-bind (pointer-field stack-field segment-field environments-field)
+          *frame-stack-fields*
+        (let* ((get (load-time-value (java:jmethod "java.lang.reflect.Field" "get" "java.lang.Object")))
+               (set (load-time-value (java:jmethod "java.lang.reflect.Field" "set"
+                                                   "java.lang.Object" "java.lang.Object")))
+               (me (threads:current-thread))
+               (pointer (java:jcall-raw get pointer-field me))
+               (stack (java:jcall-raw get stack-field me))
+               (segment (java:jcall-raw get segment-field me))
+               (environments (java:jcall-raw get environments-field me))
+               (returned nil)
+               (damaged nil))
+          (unwind-protect
+               (progn
+                 (java:jcall (load-time-value (java:jmethod "org.armedbear.lisp.LispThread" "resetStack")) me)
+                 (java:jcall set environments-field me (java:jnew "java.util.Stack"))
+                 (multiple-value-prog1 (funcall function)
+                   (setf returned t)))
+            (setf damaged (/= 0 (java:jcall get pointer-field me)))
+            (java:jcall set stack-field me stack)
+            (java:jcall set segment-field me segment)
+            (java:jcall set environments-field me environments)
+            (java:jcall set pointer-field me pointer)
+            (when (and damaged (not returned))
+              (error 'storage-condition)))))))
+
 ;;; Native fast paths: java.util.concurrent ReentrantLock (timed tryLock)
 ;;; and Semaphore (timed tryAcquire, availablePermits). Waits run in slices
 ;;; so Lisp interrupts get in between.

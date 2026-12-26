@@ -317,6 +317,15 @@ THREAD-FAILED with no cause. → THREAD"
      (%native-kill (%thread-native thread))))
   thread)
 
+(define-operator call-with-stack-guard (function)
+  "Call FUNCTION → its values. Stack exhaustion in it reaches the caller's
+handlers as a STORAGE-CONDITION and the thread stays usable. Every other exit
+(a throw, a return, a condition) passes through. Only ABCL needs help here
+(#15, armedbear/abcl#807); on ECL a stack overflow in a thread still ends the
+process."
+  (check-type function (or function symbol))
+  (%call-with-stack-guard function))
+
 ;;; Locks
 
 (define-operator lockp (object)

@@ -289,3 +289,60 @@
              (thread-failed (c) c))))
     (ok (typep c 'thread-failed) "ERROR still ends the thread")
     (ok (and c (typep (thread-failed-cause c) 'simple-error)) "with the cause")))
+
+;;; call-with-stack-guard (#15)
+
+(defun exhaust-stack ()
+  "Recurse without end through frames of different sizes: on ABCL that nearly
+always leaves the frame stack misaligned; one function alone seldom does."
+  (1+ (exhaust-stack-3 0 0 0)))
+
+(defun exhaust-stack-1 (n)
+  (1+ (if (oddp n) (exhaust-stack) (exhaust-stack-3 (1+ n) n n))))
+
+(defun exhaust-stack-3 (n m k)
+  (declare (ignore m k))
+  (1+ (exhaust-stack-1 n)))
+
+(deftest stack-guard-passes-ordinary-exits
+  (ok (equal '(1 2 3) (multiple-value-list
+                       (stack-concurrency:call-with-stack-guard (lambda () (values 1 2 3))))))
+  (ok (null (multiple-value-list
+             (stack-concurrency:call-with-stack-guard (lambda () (values))))))
+  (ok (= 42 (stack-concurrency:call-with-stack-guard 'forty-two)) "a function name")
+  (ok (eq :thrown (catch 'out
+                    (stack-concurrency:call-with-stack-guard (lambda () (throw 'out :thrown)))
+                    :fell-through)))
+  (ok (eq :returned (block out
+                      (stack-concurrency:call-with-stack-guard
+                       (lambda () (return-from out :returned)))
+                      :fell-through)))
+  (ok (signals (stack-concurrency:call-with-stack-guard (lambda () (error 'conformance-boom)))
+               'conformance-boom))
+  (ok (signals (stack-concurrency:call-with-stack-guard 42) 'type-error)))
+
+(deftest stack-guard-signals-exhaustion-and-the-thread-goes-on
+  (if (eq :ecl (stack-concurrency:concurrency-implementation))
+      (skip "a stack overflow in a thread ends the ECL process")
+      (flet ((outcome (function)
+               (handler-case
+                   (stack-concurrency:join-thread
+                    (stack-concurrency:make-thread
+                     (lambda ()
+                       (loop repeat 5
+                             collect (handler-case
+                                         (stack-concurrency:call-with-stack-guard function)
+                                       (storage-condition () :exhausted))
+                             ;; the thread still handles ordinary errors
+                             collect (handler-case (error 'conformance-boom)
+                                       (conformance-boom () :handled)))))
+                    :timeout *long*)
+                 (stack-concurrency:thread-failed () :thread-lost)))
+             (exhaust-under-a-handler ()
+               (handler-case (exhaust-stack) (conformance-boom () :wrong))))
+        (let ((expected (loop repeat 5 collect :exhausted collect :handled)))
+          (ok (= 10 (count expected (loop repeat 10 collect (outcome 'exhaust-stack))
+                           :test #'equal)))
+          (ok (= 10 (count expected (loop repeat 10 collect (outcome #'exhaust-under-a-handler))
+                           :test #'equal))
+              "with a handler inside the guarded function")))))
