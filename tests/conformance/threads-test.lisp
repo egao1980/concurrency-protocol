@@ -159,6 +159,33 @@
     (ok (wait-until (lambda () (not (member thread (all-threads)))))
         "a finished thread leaves the list")))
 
+(deftest all-threads-has-one-object-per-thread
+  ;; #12: also for a thread that is just starting or ending
+  (let* ((makers (start-threads
+                  (lambda (index)
+                    (declare (ignore index))
+                    (loop repeat 200
+                          collect (let ((thread (make-thread (lambda () nil)
+                                                             :name "conformance probe")))
+                                    (join-thread thread :timeout *long*)
+                                    thread)))
+                  :count 4))
+         (listed (loop while (some #'thread-alive-p makers)
+                       append (remove "conformance probe" (all-threads)
+                                      :key #'thread-name :test-not #'equal)))
+         (made (reduce #'append (join-all makers))))
+    (ok (null (set-difference listed made))
+        "every listed probe is an object MAKE-THREAD returned")))
+
+(deftest finished-threads-are-collected
+  ;; #13: nothing in the library keeps a thread that has ended
+  (let ((threads (make-weak-hash-table :test 'eql :weakness :value)))
+    (dotimes (i 500)
+      (let ((thread (make-thread (lambda () nil) :name "conformance litter")))
+        (join-thread thread :timeout *long*)
+        (setf (gethash i threads) thread)))
+    (ok (cons-until (lambda () (< (hash-table-count threads) 50))))))
+
 (deftest thread-alive-p-follows-the-thread
   (let* ((gate (make-semaphore))
          (thread (make-thread (lambda () (wait-on-semaphore gate :timeout *long*)))))

@@ -2,20 +2,6 @@
 
 ;;; make-weak-hash-table
 
-(defun cons-until (predicate &key (timeout 30))
-  "Make garbage until PREDICATE is true: the portable way to get collections.
-→ T, or NIL after TIMEOUT seconds"
-  (let ((deadline (+ (now) timeout))
-        (junk nil))
-    (loop
-      (when (funcall predicate) (return t))
-      (when (> (now) deadline) (return nil))
-      (dotimes (i 200)
-        (setf junk (make-array 10000 :initial-element i)))
-      (thread-yield)
-      ;; read JUNK, so that no compiler drops the allocation
-      (unless (vectorp junk) (return nil)))))
-
 (defun fill-weak-table (table key-function value-function count)
   "COUNT entries nothing else references (in its own frame, so that no
 leftover stack slot keeps them)."

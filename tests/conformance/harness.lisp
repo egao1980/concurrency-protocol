@@ -76,6 +76,20 @@
                             :name "conformance try")
                :timeout *long*))
 
+(defun cons-until (predicate &key (timeout 30))
+  "Make garbage until PREDICATE is true: the portable way to get collections.
+→ T, or NIL after TIMEOUT seconds"
+  (let ((deadline (+ (now) timeout))
+        (junk nil))
+    (loop
+      (when (funcall predicate) (return t))
+      (when (> (now) deadline) (return nil))
+      (dotimes (i 200)
+        (setf junk (make-array 10000 :initial-element i)))
+      (thread-yield)
+      ;; read JUNK, so that no compiler drops the allocation
+      (unless (vectorp junk) (return nil)))))
+
 (defun forty-two () 42)
 
 (defvar *probe* :global
