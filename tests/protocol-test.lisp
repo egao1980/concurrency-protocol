@@ -7,6 +7,17 @@
   (ok (member (concurrency-implementation) '(:sbcl :ccl :ecl :abcl :miser))
       "this suite runs on SBCL, CCL, ECL, ABCL and Miser"))
 
+(deftest features-per-implementation
+  ;; the README table
+  (destructuring-bind (locks semaphores)
+      (ecase (concurrency-implementation)
+        ((:sbcl :abcl :miser) '(:native :native))
+        (:ccl '(:tokens :tokens))
+        (:ecl '(:tokens :native)))
+    (ok (equal (list :locks locks :semaphores semaphores
+                     :condition-variables :tokens :joins :tokens)
+               (concurrency-features)))))
+
 (deftest nickname
   (ok (eq (find-package '#:stack-concurrency) (find-package '#:concurrency-protocol))))
 

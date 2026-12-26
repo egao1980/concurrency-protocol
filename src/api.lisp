@@ -100,8 +100,17 @@
   "Alist (SYMBOL . VALUE) bound in every new thread; MAKE-THREAD's :INITIAL-BINDINGS win.")
 
 (define-operator concurrency-implementation ()
-  "→ :SBCL, :CCL, :ECL or :ABCL."
+  "→ :SBCL, :CCL, :ECL, :ABCL or :MISER."
   (%implementation))
+
+(define-operator concurrency-features ()
+  "→ a fresh plist (:LOCKS how :SEMAPHORES how :CONDITION-VARIABLES how
+:JOINS how). How is :NATIVE where the operations use the Lisp's own object,
+:TOKENS where they run on this library's grant tokens."
+  (list :locks (%native-or +native-locks+ :native :tokens)
+        :semaphores (%native-or +native-semaphores+ :native :tokens)
+        :condition-variables :tokens
+        :joins :tokens))
 
 ;;; Threads
 
