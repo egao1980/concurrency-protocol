@@ -4,7 +4,7 @@ Portable threads, locks, semaphores and condition variables for cl-stack,
 written per Lisp for SBCL, CCL, ECL, ABCL and Miser (no bordeaux-threads).
 Atomics and CAS stay in [atomic-protocol](https://github.com/egao1980/atomic-protocol).
 
-Status: **0.2.0, alpha**. The API is in the
+Status: **0.3.0, alpha**. The API is in the
 [capability brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/concurrency.md)
 and the tests in `tests/` (egao1980/cl-stack#883).
 
@@ -21,6 +21,8 @@ has the exact operation, locks and semaphores use its native object instead:
 | semaphores | native | tokens | native | native | native |
 | condition variables, joins | tokens | tokens | tokens | tokens | tokens |
 
+`(concurrency-features)` returns this table for the running Lisp.
+
 A new Lisp needs only the kernel. Lisps without one load the system and
 signal `unsupported-implementation` from every operator.
 
@@ -32,7 +34,24 @@ signal `unsupported-implementation` from every operator.
   :name "worker"))
 ```
 
+`make-weak-hash-table` returns a plain CL hash table that drops an entry once
+nothing else references its value, for example to share equal objects:
+
+```lisp
+(defvar *interned* (stack-concurrency:make-weak-hash-table :test 'equal :weakness :value))
+```
+
+`:weakness :key` needs `:test eq`. The table has no lock of its own.
+
 ## Changes
+
+### 0.3.0
+
+- `make-weak-hash-table`: weak values with any standard test, or weak keys with `eq` (#10).
+- `concurrency-features`: which operations run native and which on grant tokens (#3).
+- CCL: `destroy-thread` and `interrupt-thread` no longer miss a thread that is leaving an `unwind-protect` or `with-lock`. CCL loses such a signal, so the library signals again for up to about 50 ms (#6).
+- `all-threads` returns one object per thread, also for a thread that is starting or ending (#12).
+- ABCL: threads not made by `make-thread` leave the library's table when they end (#13).
 
 ### 0.2.0
 
