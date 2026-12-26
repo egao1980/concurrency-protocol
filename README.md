@@ -59,6 +59,12 @@ guard. On ECL a stack overflow in a thread still ends the process.
 
 ## Changes
 
+### 0.4.1
+
+- `with-lock` on a free lock without a timeout costs about 60 ns instead of
+  105 (SBCL 2.6.11; `sb-thread:with-mutex`: 47), with the same unwind safety,
+  and its body no longer allocates a closure (#17).
+
 ### 0.4.0
 
 - `call-with-stack-guard`: stack exhaustion reaches handlers on ABCL too, and the thread stays usable (#15).
