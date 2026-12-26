@@ -64,6 +64,10 @@ guard. On ECL a stack overflow in a thread still ends the process.
 - `with-lock` on a free lock without a timeout costs about 60 ns instead of
   105 (SBCL 2.6.11; `sb-thread:with-mutex`: 47), with the same unwind safety,
   and its body no longer allocates a closure (#17).
+- ABCL: `destroy-thread` and `interrupt-thread` no longer miss a thread that is
+  leaving an `unwind-protect`; as on CCL, the library signals again for up to
+  about 50 ms (#19). ABCL has no `without-interrupts`, so a destroy that lands
+  just as a condition wait begins can still get lost (1 in 400 measured).
 
 ### 0.4.0
 
