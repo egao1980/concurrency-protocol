@@ -445,9 +445,32 @@ wait). LOCK-ALREADY-OWNED when this thread holds a plain LOCK."
     (error 'lock-not-owned :lock lock))
   t)
 
+(defun %call-with-free-lock (lock me function)
+  "CALL-WITH-LOCK for the common case: a plain native LOCK that ME does not
+hold, no timeout. The same shape and the same guarantees in one step (#17)."
+  (declare (type function function))
+  (%without-interrupts
+    (unwind-protect
+         (progn
+           (loop until (%allow-interrupts (%nl-grab (%lock-native lock) nil)))
+           (setf (%lock-owner lock) me
+                 (%lock-count lock) 1)
+           (%with-local-interrupts (funcall function)))
+      ;; The body may have released it.
+      (when (eq (%lock-owner lock) me)
+        (setf (%lock-owner lock) nil
+              (%lock-count lock) 0)
+        (%nl-release (%lock-native lock))))))
+
 (define-operator (call-with-lock :operation with-lock) (lock function &key timeout)
   (check-type lock lock)
   (%check-timeout timeout)
+  (when (and +native-locks+ (null timeout) (functionp function)
+             (not (%recursive-lock-p lock)))
+    (let ((me (%current-native)))
+      (unless (eq (%lock-owner lock) me)
+        (return-from call-with-lock
+          (%call-with-free-lock lock me function)))))
   (let* ((me (%current-native))
          (entry (%held-count lock me)))
     (when (and (plusp entry) (not (%recursive-lock-p lock)))
@@ -476,7 +499,11 @@ wait). LOCK-ALREADY-OWNED when this thread holds a plain LOCK."
 
 (defmacro with-lock ((lock &key timeout) &body body)
   "Run BODY holding LOCK. :TIMEOUT runs out → LOCK-TIMEOUT (restarts RETRY, USE-VALUE)."
-  `(call-with-lock ,lock (lambda () ,@body) :timeout ,timeout))
+  (let ((function (gensym "BODY")))
+    `(flet ((,function () ,@body))
+       (declare (dynamic-extent #',function))
+       (call-with-lock ,lock #',function
+                       ,@(when timeout `(:timeout ,timeout))))))
 
 ;;; Semaphores
 

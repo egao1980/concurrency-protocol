@@ -52,9 +52,24 @@ Callers loop until their deadline, so a short return is a spurious wake-up."
 (defun %native-name (native) (threads:thread-name native))
 
 (defun %interrupt (native function)
-  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended."
-  (handler-case (progn (threads:interrupt-thread native function) t)
-    (error () nil)))
+  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended.
+ABCL queues FUNCTION but loses the signal when it lands while an
+UNWIND-PROTECT unwinds (#19; CCL does the same, #6). Any later signal runs the
+whole queue, so signal again, for at most about 50 ms, until FUNCTION has
+started."
+  (let ((started nil))
+    (handler-case
+        (progn
+          (threads:interrupt-thread native (lambda ()
+                                             (setf started t)
+                                             (funcall function)))
+          (loop repeat 50
+                until (or started (not (threads:thread-alive-p native)))
+                do (sleep 0.001)
+                   (unless started
+                     (threads:interrupt-thread native (lambda () nil))))
+          t)
+      (error () nil))))
 
 (defun %native-kill (native)
   (handler-case (progn (threads:destroy-thread native) t)
