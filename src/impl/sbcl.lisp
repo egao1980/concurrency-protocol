@@ -48,6 +48,8 @@
 (defun %make-weak-table (test weakness)
   (make-hash-table :test test :weakness weakness))
 
+(defun %call-with-stack-guard (function) (funcall function))
+
 ;;; Native fast paths: SBCL has a timed mutex grab and an exact-count semaphore.
 
 (defconstant +native-locks+ t)

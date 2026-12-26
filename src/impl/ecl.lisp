@@ -48,6 +48,8 @@
 (defun %make-weak-table (test weakness)
   (make-hash-table :test test :weakness weakness))
 
+(defun %call-with-stack-guard (function) (funcall function))
+
 ;;; Native semaphores (timed wait, exact count). No timed lock grab
 ;;; (mp:get-lock takes no timeout), so locks use the grant tokens.
 

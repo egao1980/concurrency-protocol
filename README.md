@@ -4,7 +4,7 @@ Portable threads, locks, semaphores and condition variables for cl-stack,
 written per Lisp for SBCL, CCL, ECL, ABCL and Miser (no bordeaux-threads).
 Atomics and CAS stay in [atomic-protocol](https://github.com/egao1980/atomic-protocol).
 
-Status: **0.3.0, alpha**. The API is in the
+Status: **0.4.0, alpha**. The API is in the
 [capability brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/concurrency.md)
 and the tests in `tests/` (egao1980/cl-stack#883).
 
@@ -43,7 +43,25 @@ nothing else references its value, for example to share equal objects:
 
 `:weakness :key` needs `:test eq`. The table has no lock of its own.
 
+`call-with-stack-guard` calls a function that may exhaust the stack, for
+example a server's request handler. The overflow reaches your handlers as a
+`storage-condition` and the thread goes on:
+
+```lisp
+(handler-case (stack-concurrency:call-with-stack-guard #'handle-request)
+  (storage-condition () :too-deep))
+```
+
+SBCL, CCL and Miser do this already. ABCL 1.9.3 may instead lose the thread
+([armedbear/abcl#807](https://github.com/armedbear/abcl/issues/807)); there the
+guard gives the call its own frame stack, so a backtrace inside it ends at the
+guard. On ECL a stack overflow in a thread still ends the process.
+
 ## Changes
+
+### 0.4.0
+
+- `call-with-stack-guard`: stack exhaustion reaches handlers on ABCL too, and the thread stays usable (#15).
 
 ### 0.3.0
 
