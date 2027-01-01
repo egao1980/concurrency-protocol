@@ -75,6 +75,8 @@ Any later signal runs the whole queue, so signal again, for at most about
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ nil)
 
+(defconstant +fibers+ nil)
+
 (defmacro %allow-interrupts (&body body)
   "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
   `(ccl:with-interrupts-enabled ,@body))

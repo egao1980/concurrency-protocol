@@ -56,6 +56,8 @@
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ t)
 
+(defconstant +fibers+ nil)
+
 (defmacro %allow-interrupts (&body body)
   "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) open to interrupts."
   `(mp:with-local-interrupts ,@body))

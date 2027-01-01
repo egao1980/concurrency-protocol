@@ -4,7 +4,7 @@ Portable threads, locks, semaphores and condition variables for cl-stack,
 written per Lisp for SBCL, CCL, ECL, ABCL and Miser (no bordeaux-threads).
 Atomics and CAS stay in [atomic-protocol](https://github.com/egao1980/atomic-protocol).
 
-Status: **0.4.0, alpha**. The API is in the
+Status: **0.5.0, alpha**. The API is in the
 [capability brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/concurrency.md)
 and the tests in `tests/` (egao1980/cl-stack#883).
 
@@ -15,13 +15,15 @@ condition variables and joins from grant tokens: a waiter parks on a token,
 and whoever frees the resource hands it over under the guard. Where a Lisp
 has the exact operation, locks and semaphores use its native object instead:
 
-| | SBCL | CCL | ECL | ABCL | Miser |
-|---|---|---|---|---|---|
-| locks | native | tokens | tokens | native | native |
-| semaphores | native | tokens | native | native | native |
-| condition variables, joins | tokens | tokens | tokens | tokens | tokens |
+| | SBCL | CCL | ECL | ABCL | Miser | Miser, fiber kernel |
+|---|---|---|---|---|---|---|
+| locks | native | tokens | tokens | native | native | fibers |
+| semaphores | native | tokens | native | native | native | fibers |
+| condition variables, joins | tokens | tokens | tokens | tokens | tokens | tokens |
 
-`(concurrency-features)` returns this table for the running Lisp.
+`(concurrency-features)` returns this table for the running Lisp, and what the
+kernel in use can do (`:kernel`, `:parallelism`, `:preemption`, `:interrupts`,
+`:host-bindings`, `:unhandled-signal`).
 
 A new Lisp needs only the kernel. Lisps without one load the system and
 signal `unsupported-implementation` from every operator.
@@ -57,7 +59,68 @@ SBCL, CCL and Miser do this already. ABCL 1.9.3 may instead lose the thread
 guard gives the call its own frame stack, so a backtrace inside it ends at the
 guard. On ECL a stack overflow in a thread still ends the process.
 
+## The fiber kernel (Miser without native threads)
+
+Miser's single-threaded WebAssembly VM cannot make a thread. There a thread of
+this library is a Miser fiber and every wait parks it, so the same code runs:
+locks, semaphores, condition variables, joins. What is left is the *host*, the
+stack that is no such thread: the function that JavaScript calls, a REPL, a
+test. It lets the threads run with `run-scheduler`:
+
+```lisp
+;; what JavaScript calls for each message and each timer
+(defun on-message (text)
+  (deliver text)                       ; signals a semaphore, makes a thread, ...
+  (multiple-value-bind (status seconds) (stack-concurrency:run-scheduler :time-limit 0.01)
+    (ecase status
+      (:runnable "0")                         ; more to run: call again soon
+      (:waiting (format nil "~,3F" seconds))  ; call again in SECONDS (setTimeout)
+      ((:parked :idle :native) ""))))         ; only a message can go on, or nothing to do
+```
+
+- The same host code works everywhere: with native threads, on every Lisp,
+  `run-scheduler` does nothing and returns `:native`.
+- A wait on the host runs the other threads meanwhile. When nothing in the image
+  can end it, it signals `unwakeable-wait` (restart `retry`).
+- Use `thread-sleep`. `cl:sleep` in a fiber stops the whole image.
+- The kernel is chosen in the running process, also in a saved world: threads,
+  except on a WebAssembly VM that cannot make one.
+  `(select-concurrency-kernel :fibers)` chooses it on a native Miser too, for
+  tests. Change it with no thread alive and no lock held.
+
+Not honoured:
+
+- *Preemption.* A thread that computes holds the image. Call `thread-yield` in
+  the loop. `interrupt-thread`, `destroy-thread` and `:time-limit` act at the
+  next switch.
+- *Hidden host bindings.* Threads see the host's dynamic bindings. Between
+  threads nothing leaks.
+- *`(signal <error>)` with no handler* fails the thread; elsewhere it returns NIL.
+- *Waits in a fiber of your own* (a generator) inside a thread: where it would
+  have to park it gets `cannot-park`.
+- *Threads across a save.* A thread that had started when the world was saved has
+  ended in the new world: `join-thread` signals `thread-failed`, its cleanups did
+  not run, and a lock that it held stays held.
+- *A lock that cannot be had back.* When the host waits on a condition variable
+  and a parked thread keeps the lock, `unwakeable-wait` names the lock. Leave
+  that wait without `retry` and the lock is not held.
+- *More native threads.* The kernel belongs to the one native thread of the image.
+
+Which Miser: the system needs the module `miser-fiber`, which the fork's build has
+([egao1980/miser](https://github.com/egao1980/miser)). Roswell's Miser 0.1.0 does
+not ship it, so this version does not load there. `tests/miser/run.sh
+threads|fibers|wasm` runs the suites on a build.
+
 ## Changes
+
+### 0.5.0
+
+- Miser: a second kernel for images with no native threads, where threads are
+  fibers and the host drives them (#20). See above. Miser now needs `miser-fiber`.
+- New on every Lisp: `run-scheduler`, `scheduler-status`, `thread-sleep`,
+  `concurrency-kernel`, `select-concurrency-kernel`, and the conditions
+  `unwakeable-wait`, `cannot-park`, `scheduler-busy`, `kernel-not-available`.
+- `concurrency-features` has six more keys.
 
 ### 0.4.1
 

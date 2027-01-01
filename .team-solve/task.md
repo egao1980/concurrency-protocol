@@ -1,7 +1,7 @@
 ---
 system: concurrency-protocol
 test-system: concurrency-protocol/tests
-brief: ../lane-cl-stack-fiber-kernel-mac-20/docs/capabilities/concurrency.md
+brief: ../cl-stack/docs/capabilities/concurrency.md
 ---
 
 # concurrency-protocol 0.5.0: a fiber kernel for images with no native threads
@@ -9,7 +9,7 @@ brief: ../lane-cl-stack-fiber-kernel-mac-20/docs/capabilities/concurrency.md
 Queue item: egao1980/concurrency-protocol#20 (epic egao1980/cl-stack#882).
 
 Implement the section "The fiber kernel (images with no native threads)" of the
-brief: on Miser a second kernel, chosen at run time, where a thread is a Miser
+brief: ../cl-stack/docs/capabilities/concurrency.md
 fiber (`miser-fiber`) and a wait parks it; the public hook with which the host
 drives it; and the same new operators on every other Lisp, where they report
 `:threads` and `:native`.

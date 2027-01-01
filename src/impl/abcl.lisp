@@ -137,6 +137,8 @@ and left with a raw Java error: that is signalled here."
 (defconstant +native-locks+ t)
 (defconstant +native-semaphores+ t)
 
+(defconstant +fibers+ nil)
+
 (defmacro %allow-interrupts (&body body)
   `(progn ,@body))
 

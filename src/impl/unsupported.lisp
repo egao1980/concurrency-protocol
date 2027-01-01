@@ -33,6 +33,8 @@
 
 (defconstant +native-locks+ nil)
 (defconstant +native-semaphores+ nil)
+
+(defconstant +fibers+ nil)
 (defmacro %allow-interrupts (&body body) `(progn ,@body))
 
 (defmacro %with-local-interrupts (&body body) `(progn ,@body))

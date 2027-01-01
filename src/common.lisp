@@ -36,10 +36,82 @@ dropped and the operator signals UNSUPPORTED-IMPLEMENTATION naming
 
 ;;; Timeouts: non-negative reals in seconds, NIL = no limit
 
-(defmacro %native-or (flag native portable)
-  "NATIVE when the kernel constant FLAG is true, else PORTABLE. Decided at
+(defmacro %fiber-lisp-or (fiber-lisp other)
+  "FIBER-LISP on a Lisp that has the fiber kernel too, else OTHER. Decided at
 macroexpansion, so the other branch is never compiled."
-  (if (symbol-value flag) native portable))
+  (declare (ignorable fiber-lisp other))
+  (if +fibers+ fiber-lisp other))
+
+(defmacro %when-fibers (fibers threads)
+  "FIBERS under the fiber kernel, THREADS under the native one. One test where
+the Lisp has both, none elsewhere."
+  (declare (ignorable fibers))
+  (if +fibers+ `(if (%fibers-p) ,fibers ,threads) threads))
+
+(defmacro %native-or (flag native portable)
+  "NATIVE when the kernel constant FLAG is true, else PORTABLE, decided at
+macroexpansion. The fiber kernel always takes PORTABLE."
+  (if (symbol-value flag) `(%when-fibers ,portable ,native) portable))
+
+(defmacro %native-or-by (me flag native portable)
+  "%NATIVE-OR where ME, from %ME, already tells the kernel."
+  (declare (ignorable me))
+  (cond ((not (symbol-value flag)) portable)
+        (+fibers+ `(if (strand-p ,me) ,portable ,native))
+        (t native)))
+
+;;; Slots of objects made before the kernel is known: only the constants count
+
+(defmacro %native-slot (flag form)
+  (if (symbol-value flag) form nil))
+
+(defmacro %token-slot (flag form)
+  (if (and (symbol-value flag) (not +fibers+)) nil form))
+
+;;; What the fiber kernel adds to a wait; the plain form on every other Lisp
+
+(defmacro %waiting ((object &key (after-retry nil after-retry-p)) form)
+  "→ FORM's values. FORM leaves by a throw when the fiber kernel cannot wait:
+signal why, for OBJECT. RETRY evaluates FORM again, or returns AFTER-RETRY."
+  (declare (ignorable object after-retry after-retry-p))
+  (if +fibers+
+      (let ((wait (gensym "WAIT")) (reason (gensym "REASON")))
+        `(block ,wait
+           (loop
+             (let ((,reason (catch '%no-wait (return-from ,wait ,form))))
+               (%refuse-wait ,object ,reason)
+               ,@(when after-retry-p `((return-from ,wait ,after-retry)))))))
+      form))
+
+(defmacro %deferring-own-interrupts (form)
+  (if +fibers+
+      `(flet ((form () ,form))
+         (if (%fibers-p) (%call-deferring #'form) (form)))
+      form))
+
+(defmacro %then-deliver (form)
+  "→ FORM's value, after the interrupts that it deferred."
+  (if +fibers+
+      `(prog1 ,form
+         (when (%fibers-p) (%deliver *running*)))
+      form))
+
+(defmacro %failing-on-serious-condition ((condition &body failure) &body body)
+  "The outermost level of a thread. The bottom of a fiber catches every serious
+condition, also one just signalled, and an ABORT there would reach the host."
+  (declare (ignorable condition failure))
+  (if +fibers+
+      `(flet ((body () ,@body))
+         (if (%fibers-p)
+             (restart-case (handler-bind ((serious-condition (lambda (,condition) ,@failure)))
+                             (body))
+               (abort () :report "End the thread." nil))
+             (body)))
+      `(progn ,@body)))
+
+(defmacro %me ()
+  "Who holds a lock: the native thread, or the strand (the host has one too)."
+  '(%fiber-lisp-or (%when-fibers *running* (%os-thread)) (%current-native)))
 
 (defmacro %check-timeout (place)
   `(check-type ,place (or null (real 0))))
@@ -77,6 +149,7 @@ macroexpansion, so the other branch is never compiled."
 
 (defun %enqueue (queue owner)
   "Under QUEUE's guard: → a new waiting token for OWNER at the end of QUEUE."
+  (%when-fibers (%check-may-park) nil)  ; before anything is queued
   (let* ((token (%make-token owner queue))
          (cell (list token)))
     (if (waitq-head queue)
@@ -91,7 +164,13 @@ macroexpansion, so the other branch is never compiled."
     (when cell
       (setf (waitq-head queue) (cdr cell))
       (unless (cdr cell) (setf (waitq-tail queue) nil))
-      (car cell))))
+      (%fiber-lisp-or
+       ;; skip a thread left behind in the process that saved the world
+       (let ((parker (token-parker (car cell))))
+         (if (and (strand-p parker) (eq (strand-state parker) :ended))
+             (%dequeue queue)
+             (car cell)))
+       (car cell)))))
 
 (defun %withdraw (token)
   "Under the guard: take a waiting TOKEN off its queue."
@@ -137,8 +216,9 @@ under GUARD."
                                  (setf finished t)
                                  (or (eq (token-state token) :granted)
                                      (progn (%withdraw token) nil)))))
-                     (%park (token-parker token)
-                            (if left (min left +longest-park+) nil)))))))
+                     (%when-fibers (%fiber-park deadline)
+                                   (%park (token-parker token)
+                                          (if left (min left +longest-park+) nil))))))))
       (unless finished
         (when token
           (%with-guard (guard)

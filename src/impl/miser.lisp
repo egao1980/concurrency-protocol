@@ -5,6 +5,44 @@
 
 (defun %implementation () :miser)
 
+;;; Two kernels, chosen in the running process: native threads here, fibers
+;;; (impl/miser-fibers.lisp) for images that cannot make a thread. One saved
+;;; world may run with either, so nothing below is decided at load or save time.
+
+(defconstant +fibers+ t)                ; this Lisp has the fiber kernel too
+
+(defstruct (strand (:constructor %make-strand (&optional name thunk))
+                   (:copier nil))
+  "What a native thread is to the other kernel: a thread that is a fiber. The
+host has a strand too, without a fiber."
+  (name nil :read-only t)
+  (thunk nil)
+  (fiber nil)                           ; made at the first switch to it
+  ;; :runnable = in the ready queue (the host: woken); :ended = never again
+  (state :running :type (member :runnable :running :parked :ended))
+  (deadline nil)                        ; internal real time, while it sleeps
+  (pending '())                         ; interrupts, oldest first
+  (deferred nil))                       ; true while interrupts must wait
+
+(defvar *host* (%make-strand)
+  "The strand of the stack that is no thread of the fiber kernel.")
+
+(defvar *running* nil
+  "NIL = kernel not decided yet in this process, :THREADS, or under the fiber
+kernel the strand that runs. Only assigned, never bound: a fiber that the
+program makes inside a thread does not see that thread's bindings.")
+
+(declaim (inline %fibers-p))
+(defun %fibers-p ()
+  "True under the fiber kernel. One test under the native one."
+  (let ((running *running*))
+    (cond ((eq running :threads) nil)
+          (running t)
+          (t (not (eq (%decide-kernel) :threads))))))
+
+(declaim (inline %os-thread))
+(defun %os-thread () miser-thread:*current-thread*)
+
 (defmacro %without-interrupts (&body body)
   `(miser-thread:without-interrupts ,@body))
 
@@ -14,30 +52,48 @@
   "Run BODY holding GUARD with interrupts deferred. BODY must not block or signal."
   `(miser-thread:without-interrupts (miser-thread:with-mutex (,guard) ,@body)))
 
-(defun %make-parker () (miser-thread:make-semaphore :name "concurrency-protocol parker"))
+(defun %make-parker ()
+  (if (%fibers-p)
+      *running*
+      (miser-thread:make-semaphore :name "concurrency-protocol parker")))
 
 (defun %park (parker seconds)
-  "Block until PARKER is unparked (â true) or SECONDS pass (â NIL); NIL SECONDS: no limit."
+  "Block until PARKER is unparked (→ true) or SECONDS pass (→ NIL); NIL SECONDS:
+no limit. Native threads only: see %FIBER-PARK."
   (if seconds
       (miser-thread:wait-on-semaphore parker :timeout seconds)
       (miser-thread:wait-on-semaphore parker)))
 
-(defun %unpark (parker) (miser-thread:signal-semaphore parker))
+(defun %unpark (parker)
+  (if (strand-p parker)
+      (%wake-strand parker)
+      (miser-thread:signal-semaphore parker)))
 
-(defun %spawn (name thunk) (miser-thread:make-thread thunk :name name))
+(defun %spawn (name thunk)
+  (if (%fibers-p)
+      (%spawn-strand name thunk)
+      (miser-thread:make-thread thunk :name name)))
 
-(defun %current-native () miser-thread:*current-thread*)
+(defun %current-native ()
+  "The host is its native thread under both kernels."
+  (if (and (%fibers-p) (not (eq *running* *host*)))
+      *running*
+      (%os-thread)))
 
-(defun %native-threads () (miser-thread:list-all-threads))
+(defun %native-threads ()
+  (let ((natives (miser-thread:list-all-threads)))
+    (if (%fibers-p) (append (%live-strands) natives) natives)))
 
 (defun %native-alive-p (native) (miser-thread:thread-alive-p native))
 
 (defun %native-name (native) (miser-thread:thread-name native))
 
 (defun %interrupt (native function)
-  "â T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended."
-  (handler-case (progn (miser-thread:interrupt-thread native function) t)
-    (miser-thread:interrupt-thread-error () nil)))
+  "→ T once FUNCTION is queued for NATIVE, NIL when NATIVE has ended."
+  (cond ((strand-p native) (%interrupt-strand native function))
+        ((and (%fibers-p) (eq native (%os-thread))) (%interrupt-strand *host* function))
+        (t (handler-case (progn (miser-thread:interrupt-thread native function) t)
+             (miser-thread:interrupt-thread-error () nil)))))
 
 (defun %native-kill (native)
   (handler-case (progn (miser-thread:terminate-thread native) t)

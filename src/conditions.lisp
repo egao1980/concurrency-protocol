@@ -27,7 +27,7 @@
                      (kernel-not-available-kernel c)
                      (case (kernel-not-available-reason c)
                        (:threads-alive "other threads are alive")
-                       (:unsupported "this Lisp does not support it")
+                       (:unsupported "this Lisp, or the machine it runs on, does not support it")
                        (t (kernel-not-available-reason c))))))
   (:documentation "SELECT-CONCURRENCY-KERNEL cannot change to that kernel."))
 

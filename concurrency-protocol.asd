@@ -1,10 +1,11 @@
 (defsystem "concurrency-protocol"
-  :version "0.4.1"
+  :version "0.5.0"
   :description "Portable threads, locks, semaphores and condition variables for cl-stack: written per Lisp for SBCL, CCL, ECL, ABCL and Miser"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on
-  ((:feature :miser "miser-thread"))
+  ((:feature :miser "miser-thread")
+   (:feature :miser "miser-fiber"))
   :pathname "src"
   :serial t
   :components ((:file "package")
@@ -16,6 +17,7 @@
                              (:file "ecl" :if-feature (:and :ecl :threads))
                              (:file "abcl" :if-feature :abcl)
                              (:file "miser" :if-feature :miser)
+                             (:file "miser-fibers" :if-feature :miser)
                              (:file "unsupported"
                               :if-feature (:not (:or (:and :sbcl :sb-thread) :ccl
                                                      (:and :ecl :threads) :abcl :miser)))))
