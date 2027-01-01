@@ -4,8 +4,19 @@
 
 (deftest new-thread-sees-the-global-value
   (let ((*probe* :parent))
-    (ok (eq (join-thread (make-thread (lambda () *probe*)) :timeout *long*) :global)
-        "the parent's dynamic binding is not inherited")))
+    (ok (eq (join-thread (make-thread (lambda () *probe*)) :timeout *long*)
+            (ecase (feature :host-bindings)
+              (:hidden :global)
+              ;; a fiber runs on top of the stack that waits for it
+              (:visible :parent)))
+        "the parent's dynamic binding is not inherited"))
+  (ok (eq (join-thread (make-thread
+                        (lambda ()
+                          (let ((*probe* :parent))
+                            (join-thread (make-thread (lambda () *probe*)) :timeout *long*))))
+                       :timeout *long*)
+          :global)
+      "nor between two threads, on any kernel"))
 
 (deftest initial-bindings-bind-in-the-new-thread
   (let ((thread (make-thread (lambda () *probe*)
@@ -36,5 +47,5 @@
 
 (deftest default-special-bindings-are-read-at-make-thread
   (let ((thread (let ((*default-special-bindings* '((*probe* . :at-creation))))
-                  (make-thread (lambda () (sleep 0.05) *probe*)))))
+                  (make-thread (lambda () (thread-sleep 0.05) *probe*)))))
     (ok (eq (join-thread thread :timeout *long*) :at-creation))))

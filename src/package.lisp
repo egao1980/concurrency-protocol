@@ -5,6 +5,8 @@
    ;; implementation
    #:concurrency-implementation
    #:concurrency-features
+   #:concurrency-kernel
+   #:select-concurrency-kernel
    ;; threads
    #:thread
    #:threadp
@@ -16,8 +18,11 @@
    #:thread-alive-p
    #:interrupt-thread
    #:thread-yield
+   #:thread-sleep
    #:destroy-thread
    #:*default-special-bindings*
+   #:run-scheduler
+   #:scheduler-status
    ;; locks
    #:lock
    #:recursive-lock
@@ -52,6 +57,14 @@
    #:unsupported-implementation
    #:unsupported-implementation-operation
    #:unsupported-implementation-implementation
+   #:kernel-not-available
+   #:kernel-not-available-kernel
+   #:kernel-not-available-reason
+   #:unwakeable-wait
+   #:unwakeable-wait-object
+   #:cannot-park
+   #:cannot-park-object
+   #:scheduler-busy
    #:concurrency-timeout
    #:concurrency-timeout-seconds
    #:lock-error

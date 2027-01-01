@@ -10,6 +10,12 @@
 (defun now ()
   (/ (get-internal-real-time) internal-time-units-per-second))
 
+(defun feature (key)
+  (getf (concurrency-features) key))
+
+(defun fibersp ()
+  (eq (feature :kernel) :fibers))
+
 (defmacro timed (form)
   "→ FORM's primary value and the seconds it took."
   (let ((start (gensym "START")))
@@ -21,7 +27,7 @@
   (loop with deadline = (+ (now) timeout)
         when (funcall predicate) return t
         when (> (now) deadline) return nil
-        do (sleep 0.001)))
+        do (thread-sleep 0.001)))
 
 (defun start-threads (function &key (count *threads*) (name "conformance worker"))
   "Start COUNT threads that call (FUNCALL FUNCTION index) together. → the threads"

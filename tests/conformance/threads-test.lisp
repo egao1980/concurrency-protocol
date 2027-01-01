@@ -38,12 +38,12 @@
          (joiners (start-threads (lambda (i)
                                    (declare (ignore i))
                                    (join-thread target :timeout *long*)))))
-    (sleep 0.05)
+    (thread-sleep 0.05)
     (signal-semaphore gate)
     (ok (equal (join-all joiners) (make-list *threads* :initial-element :target)))))
 
 (deftest join-thread-without-timeout-waits
-  (let ((thread (make-thread (lambda () (sleep 0.2) :late))))
+  (let ((thread (make-thread (lambda () (thread-sleep 0.2) :late))))
     (multiple-value-bind (value seconds) (timed (join-thread thread))
       (ok (eq value :late))
       (ok (>= seconds 0.15)))))
@@ -171,6 +171,8 @@
                                     thread)))
                   :count 4))
          (listed (loop while (some #'thread-alive-p makers)
+                       ;; without preemption this loop has to let the makers run
+                       unless (feature :preemption) do (thread-yield)
                        append (remove "conformance probe" (all-threads)
                                       :key #'thread-name :test-not #'equal)))
          (made (reduce #'append (join-all makers))))
@@ -220,7 +222,7 @@
          (thread (make-thread (lambda ()
                                 (catch 'conformance-stop
                                   (a:atomic-flag-test-and-set ready)
-                                  (sleep *long*)
+                                  (thread-sleep *long*)
                                   :slept))
                               :name "conformance sleeper")))
     (ok (wait-until (lambda () (a:atomic-flag-value ready))))
@@ -236,7 +238,7 @@
                                 (let ((*probe* :in-thread))
                                   (catch 'conformance-stop
                                     (a:atomic-flag-test-and-set ready)
-                                    (sleep *long*)
+                                    (thread-sleep *long*)
                                     :slept)))
                               :name "conformance bound sleeper")))
     (ok (wait-until (lambda () (a:atomic-flag-value ready))))
@@ -256,7 +258,7 @@
          (thread (make-thread (lambda ()
                                 (unwind-protect
                                      (progn (a:atomic-flag-test-and-set ready)
-                                            (sleep *long*)
+                                            (thread-sleep *long*)
                                             :slept)
                                   (a:atomic-flag-test-and-set cleaned)))
                               :name "conformance doomed")))
@@ -274,12 +276,21 @@
 
 (deftest signal-of-an-error-with-no-handler-returns
   ;; #5: SIGNAL returns NIL when nothing handles the condition (CLHS)
-  (ok (eq :survived
-          (join-thread (make-thread (lambda ()
-                                      (signal 'simple-error :format-control "just signalled")
-                                      :survived)
-                                    :name "conformance signaller")
-                       :timeout *long*)))
+  (let ((thread (make-thread (lambda ()
+                               (signal 'simple-error :format-control "just signalled")
+                               :survived)
+                             :name "conformance signaller")))
+    (ecase (feature :unhandled-signal)
+      (:returns (ok (eq :survived (join-thread thread :timeout *long*))))
+      (:fails (ok (typep (handler-case (join-thread thread :timeout *long*)
+                           (thread-failed (c) (thread-failed-cause c)))
+                         'simple-error)
+                  "it fails the thread, and JOIN-THREAD says why"))))
+  (let ((thread (make-thread (lambda ()
+                               (handler-case (signal 'simple-error :format-control "handled")
+                                 (error () :handled)))
+                             :name "conformance handler")))
+    (ok (eq :handled (join-thread thread :timeout *long*))))
   (let ((c (handler-case (progn (join-thread (make-thread (lambda ()
                                                             (error "really failed")
                                                             :survived)

@@ -37,7 +37,8 @@
                (:file "locks-test")
                (:file "semaphores-test")
                (:file "condition-variables-test")
-               (:file "weak-tables-test")))
+               (:file "weak-tables-test")
+               (:file "scheduler-test")))
 
 (defsystem "concurrency-protocol/tests"
   :depends-on ("concurrency-protocol" "concurrency-protocol/conformance" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
