@@ -27,7 +27,7 @@
 
 (defun %new-native-lock (name)
   (declare (ignorable name))
-  (%native-or +native-locks+ (%nl-make name) nil))
+  (%native-slot +native-locks+ (%nl-make name)))
 
 (defstruct (lock (:constructor %make-lock (name &aux (native (%new-native-lock name))))
                  (:conc-name %lock-)
@@ -36,13 +36,13 @@
   "A mutual-exclusion lock. Not recursive."
   (name nil :read-only t)
   (native nil :read-only t)             ; native mutex, with +NATIVE-LOCKS+
-  (guard (%native-or +native-locks+ nil (%make-guard "concurrency-protocol lock"))
+  (guard (%token-slot +native-locks+ (%make-guard "concurrency-protocol lock"))
          :read-only t)
   ;; OWNER is written only by the thread that holds the lock (or hands it
   ;; over under the guard), so the owner may read it without the guard
   (owner nil)                           ; native thread holding it, or NIL
   (count 0 :type unsigned-byte)         ; holds by OWNER
-  (waiters (%native-or +native-locks+ nil (%make-waitq)) :read-only t))
+  (waiters (%token-slot +native-locks+ (%make-waitq)) :read-only t))
 
 (defstruct (recursive-lock (:include lock)
                            (:constructor %make-recursive-lock
@@ -54,22 +54,22 @@
 
 (defun %new-native-semaphore (name count)
   (declare (ignorable name count))
-  (%native-or +native-semaphores+ (%ns-make name count) nil))
+  (%native-slot +native-semaphores+ (%ns-make name count)))
 
 (defstruct (semaphore (:constructor %make-semaphore
                                     (name initial &aux
                                           (native (%new-native-semaphore name initial))
-                                          (permits (%native-or +native-semaphores+ 0 initial))))
+                                          (permits (or (%native-slot +native-semaphores+ 0) initial))))
                       (:conc-name %semaphore-)
                       (:predicate %semaphorep)
                       (:copier nil))
   "A counting semaphore."
   (name nil :read-only t)
   (native nil :read-only t)             ; native semaphore, with +NATIVE-SEMAPHORES+
-  (guard (%native-or +native-semaphores+ nil (%make-guard "concurrency-protocol semaphore"))
+  (guard (%token-slot +native-semaphores+ (%make-guard "concurrency-protocol semaphore"))
          :read-only t)
   (permits 0 :type unsigned-byte)
-  (waiters (%native-or +native-semaphores+ nil (%make-waitq)) :read-only t))
+  (waiters (%token-slot +native-semaphores+ (%make-waitq)) :read-only t))
 
 (defstruct (condition-variable (:constructor %make-condition-variable (name))
                                (:conc-name %cv-)
@@ -106,11 +106,51 @@
 (define-operator concurrency-features ()
   "→ a fresh plist (:LOCKS how :SEMAPHORES how :CONDITION-VARIABLES how
 :JOINS how). How is :NATIVE where the operations use the Lisp's own object,
-:TOKENS where they run on this library's grant tokens."
-  (list :locks (%native-or +native-locks+ :native :tokens)
-        :semaphores (%native-or +native-semaphores+ :native :tokens)
-        :condition-variables :tokens
-        :joins :tokens))
+:TOKENS where they run on this library's grant tokens, :FIBERS for locks and
+semaphores of the fiber kernel. Then what the kernel in use can do: :KERNEL
+:PARALLELISM :PREEMPTION :INTERRUPTS :HOST-BINDINGS :UNHANDLED-SIGNAL."
+  (%when-fibers
+   (list :locks :fibers :semaphores :fibers :condition-variables :tokens :joins :tokens
+         :kernel :fibers :parallelism nil :preemption nil :interrupts :at-switch
+         :host-bindings :visible :unhandled-signal :fails)
+   (list :locks (if +native-locks+ :native :tokens)
+         :semaphores (if +native-semaphores+ :native :tokens)
+         :condition-variables :tokens
+         :joins :tokens
+         :kernel :threads :parallelism t :preemption t :interrupts :any-time
+         :host-bindings :hidden :unhandled-signal :returns)))
+
+(define-operator concurrency-kernel ()
+  "→ the kernel in use: :THREADS, or :FIBERS on a Miser that cannot make threads."
+  (%when-fibers :fibers :threads))
+
+(define-operator select-concurrency-kernel (kernel)
+  "Use KERNEL: :AUTOMATIC (the default), :THREADS or :FIBERS. → the kernel in
+use. KERNEL-NOT-AVAILABLE when this Lisp or VM does not have it, or when it
+would change while threads are alive. Hold no lock across a change."
+  (check-type kernel (member :automatic :threads :fibers))
+  (%fiber-lisp-or
+   (%select-kernel kernel)
+   (if (eq kernel :fibers)
+       (error 'kernel-not-available :kernel kernel :reason :unsupported)
+       :threads)))
+
+;;; The hook with which the host drives the fiber kernel
+
+(define-operator run-scheduler (&key time-limit)
+  "Run runnable threads, each until it parks, yields or ends, until none is
+runnable or TIME-LIMIT seconds are over (0: one switch). Host only, else
+SCHEDULER-BUSY. → the values of SCHEDULER-STATUS"
+  (%check-timeout time-limit)
+  (%when-fibers (%run-scheduler (%deadline time-limit))
+                (values :native nil)))
+
+(define-operator scheduler-status ()
+  "→ :RUNNABLE, :WAITING and the seconds to the next deadline, :PARKED (only
+the host can wake a thread), :IDLE (no thread), or :NATIVE (nothing to drive).
+The second value is NIL except with :WAITING."
+  (%when-fibers (%scheduler-status)
+                (values :native nil)))
 
 ;;; Threads
 
@@ -153,6 +193,14 @@ ALL-THREADS never sees the native thread without its THREAD object."
         (setf (%thread-native thread) native
               (gethash native *registry*) thread))))
 
+(%fiber-lisp-or
+ (defun %own-threads-alive-p ()
+   "True while a thread made by MAKE-THREAD has not ended."
+   (%with-guard (*registry-guard*)
+     (loop for thread being the hash-values of *registry*
+           thereis (eq (%thread-state thread) :running))))
+ nil)
+
 (defun %finish (thread state results cause)
   "Store how THREAD ended and wake every joiner."
   (%without-interrupts
@@ -177,22 +225,26 @@ ALL-THREADS never sees the native thread without its THREAD object."
                (unless (%thread-destroy-requested thread)
                  (block run
                    ;; an error fails the thread only where it would enter the debugger:
-                   ;; a SIGNAL nobody handles returns NIL (#5)
+                   ;; a SIGNAL nobody handles returns NIL (#5), but not in a fiber
                    (let ((hook (lambda (condition hook)
                                  (declare (ignore hook))
                                  (when (typep condition 'error)
                                    (setf cause condition state :failed)
                                    (return-from run)))))
-                     (multiple-value-bind (hook-variables hook-values) (%debugger-bindings hook)
-                       (progv hook-variables hook-values
-                         (progv symbols bound-values
-                           ;; from here on interrupts go to the native thread
-                           (dolist (early (%with-guard ((%thread-guard thread))
-                                            (setf (%thread-started thread) t)
-                                            (shiftf (%thread-pending thread) '())))
-                             (funcall early))
-                           (setf results (multiple-value-list (funcall function))
-                                 state :done)))))))))
+                     (%failing-on-serious-condition
+                         (condition
+                          (setf cause condition state :failed)
+                          (return-from run))
+                       (multiple-value-bind (hook-variables hook-values) (%debugger-bindings hook)
+                         (progv hook-variables hook-values
+                           (progv symbols bound-values
+                             ;; from here on interrupts go to the native thread
+                             (dolist (early (%with-guard ((%thread-guard thread))
+                                              (setf (%thread-started thread) t)
+                                              (shiftf (%thread-pending thread) '())))
+                               (funcall early))
+                             (setf results (multiple-value-list (funcall function))
+                                   state :done))))))))))
         (%finish thread state results cause)))))
 
 (define-operator threadp (object)
@@ -214,18 +266,19 @@ which win. → the thread"
 
 (defun %await-end (thread timeout)
   "→ T once THREAD has ended, NIL when TIMEOUT runs out first."
-  (if (eq (%thread-state thread) :foreign)
-      (let ((deadline (%deadline timeout)))
-        (loop (unless (%native-alive-p (%thread-native thread)) (return t))
-              (when (and deadline (<= (%seconds-left deadline) 0)) (return nil))
-              (sleep 0.01)))
-      (%guarded-wait (%thread-guard thread)
-                     (lambda ()
-                       (cond ((not (eq (%thread-state thread) :running)) (values :done t))
-                             ((%immediate-p timeout) (values :done nil))
-                             (t (values :wait (%enqueue (%thread-joiners thread)
-                                                        (%current-native))))))
-                     (%deadline timeout))))
+  (%waiting (thread)
+            (if (eq (%thread-state thread) :foreign)
+                (let ((deadline (%deadline timeout)))
+                  (loop (unless (%native-alive-p (%thread-native thread)) (return t))
+                        (when (and deadline (<= (%seconds-left deadline) 0)) (return nil))
+                        (%when-fibers (%fiber-sleep (%deadline 0.01)) (sleep 0.01))))
+                (%guarded-wait (%thread-guard thread)
+                               (lambda ()
+                                 (cond ((not (eq (%thread-state thread) :running)) (values :done t))
+                                       ((%immediate-p timeout) (values :done nil))
+                                       (t (values :wait (%enqueue (%thread-joiners thread)
+                                                                  (%current-native))))))
+                               (%deadline timeout)))))
 
 (define-operator join-thread (thread &key timeout)
   "Wait for THREAD. → all values its function returned, every time.
@@ -299,7 +352,19 @@ when it is not alive."
       (t nil))))
 
 (define-operator thread-yield ()
-  (%yield)
+  "Let other threads run. In the fiber kernel the caller goes to the end."
+  (%when-fibers (%waiting ((current-thread)) (%fiber-yield))
+                (%yield))
+  nil)
+
+(define-operator thread-sleep (seconds)
+  "CL:SLEEP that lets the other threads run under either kernel. → NIL"
+  (check-type seconds (real 0))
+  (%when-fibers (%waiting ((current-thread))
+                          (if (zerop seconds)
+                              (%fiber-yield)
+                              (%fiber-sleep (%deadline seconds))))
+                (sleep seconds))
   nil)
 
 (define-operator destroy-thread (thread)
@@ -356,38 +421,40 @@ process."
                  (%lock-count lock) 0)))))
 
 (defun %take (lock me may-wait timeout)
-  "Take LOCK for native thread ME, waiting up to TIMEOUT when MAY-WAIT.
+  "Take LOCK for ME (%ME), waiting up to TIMEOUT when MAY-WAIT.
 → T, NIL (busy or timed out), or :ALREADY when ME holds a plain LOCK."
-  (%native-or +native-locks+
-              (cond ((eq (%lock-owner lock) me)
-                     (cond ((%recursive-lock-p lock)
-                            (incf (%lock-count lock))
-                            t)
-                           (t :already)))
-                    (t
-                     ;; owner checked first: a native grab of a held mutex may error
-                     (%without-interrupts
-                       (when (%allow-interrupts
-                               (%nl-grab (%lock-native lock) (if may-wait timeout 0)))
-                         (setf (%lock-owner lock) me
-                               (%lock-count lock) 1)
-                         t))))
-              (%guarded-wait (%lock-guard lock)
-                             (lambda ()
-                               (let ((owner (%lock-owner lock)))
-                                 (cond ((eq owner me)
-                                        (cond ((%recursive-lock-p lock)
-                                               (incf (%lock-count lock))
-                                               (values :done t))
-                                              (t (values :done :already))))
-                                       ((null owner)
-                                        (setf (%lock-owner lock) me
-                                              (%lock-count lock) 1)
-                                        (values :done t))
-                                       ((not may-wait) (values :done nil))
-                                       (t (values :wait (%enqueue (%lock-waiters lock) me))))))
-                             (%deadline timeout)
-                             :on-granted-unwind (lambda () (%hand-off lock)))))
+  (%native-or-by me +native-locks+
+                 (cond ((eq (%lock-owner lock) me)
+                        (cond ((%recursive-lock-p lock)
+                               (incf (%lock-count lock))
+                               t)
+                              (t :already)))
+                       (t
+                        ;; owner checked first: a native grab of a held mutex may error
+                        (%without-interrupts
+                          (when (%allow-interrupts
+                                  (%nl-grab (%lock-native lock) (if may-wait timeout 0)))
+                            (setf (%lock-owner lock) me
+                                  (%lock-count lock) 1)
+                            t))))
+                 (%waiting (lock)
+                           (%guarded-wait (%lock-guard lock)
+                                          (lambda ()
+                                            (let ((owner (%lock-owner lock)))
+                                              (cond ((eq owner me)
+                                                     (cond ((%recursive-lock-p lock)
+                                                            (incf (%lock-count lock))
+                                                            (values :done t))
+                                                           (t (values :done :already))))
+                                                    ((null owner)
+                                                     (setf (%lock-owner lock) me
+                                                           (%lock-count lock) 1)
+                                                     (values :done t))
+                                                    ((not may-wait) (values :done nil))
+                                                    (t (values :wait
+                                                               (%enqueue (%lock-waiters lock) me))))))
+                                          (%deadline timeout)
+                                          :on-granted-unwind (lambda () (%hand-off lock))))))
 
 (defun %held-count (lock me)
   "→ how many times native thread ME holds LOCK. Only ME's own holds
@@ -396,18 +463,18 @@ decide the answer, so no guard is needed."
 
 (defun %release-one (lock me)
   "Give up one hold of LOCK. → NIL when ME does not hold it."
-  (%native-or +native-locks+
-              (when (eq (%lock-owner lock) me)
-                (%without-interrupts
-                  (when (zerop (decf (%lock-count lock)))
-                    (setf (%lock-owner lock) nil)
-                    (%nl-release (%lock-native lock))))
-                t)
-              (%with-guard ((%lock-guard lock))
-                (when (eq (%lock-owner lock) me)
-                  (when (zerop (decf (%lock-count lock)))
-                    (%hand-off lock))
-                  t))))
+  (%native-or-by me +native-locks+
+                 (when (eq (%lock-owner lock) me)
+                   (%without-interrupts
+                     (when (zerop (decf (%lock-count lock)))
+                       (setf (%lock-owner lock) nil)
+                       (%nl-release (%lock-native lock))))
+                   t)
+                 (%with-guard ((%lock-guard lock))
+                   (when (eq (%lock-owner lock) me)
+                     (when (zerop (decf (%lock-count lock)))
+                       (%hand-off lock))
+                     t))))
 
 (defun %release-all (lock)
   "The owner gives up every hold of LOCK. → how many it had"
@@ -431,7 +498,7 @@ decide the answer, so no guard is needed."
 wait). LOCK-ALREADY-OWNED when this thread holds a plain LOCK."
   (check-type lock lock)
   (%check-timeout timeout)
-  (let ((result (%take lock (%current-native)
+  (let ((result (%take lock (%me)
                        (and wait (not (%immediate-p timeout)))
                        timeout)))
     (when (eq result :already)
@@ -441,7 +508,7 @@ wait). LOCK-ALREADY-OWNED when this thread holds a plain LOCK."
 (define-operator release-lock (lock)
   "Give up one hold of LOCK. LOCK-NOT-OWNED unless this thread holds it."
   (check-type lock lock)
-  (unless (%release-one lock (%current-native))
+  (unless (%release-one lock (%me))
     (error 'lock-not-owned :lock lock))
   t)
 
@@ -465,13 +532,15 @@ hold, no timeout. The same shape and the same guarantees in one step (#17)."
 (define-operator (call-with-lock :operation with-lock) (lock function &key timeout)
   (check-type lock lock)
   (%check-timeout timeout)
-  (when (and +native-locks+ (null timeout) (functionp function)
-             (not (%recursive-lock-p lock)))
-    (let ((me (%current-native)))
+  (when (and (null timeout) (functionp function)
+             (not (%recursive-lock-p lock))
+             (%native-or +native-locks+ +native-locks+ nil))
+    ;; the kernel is known here: no second test
+    (let ((me (%fiber-lisp-or (%os-thread) (%current-native))))
       (unless (eq (%lock-owner lock) me)
         (return-from call-with-lock
           (%call-with-free-lock lock me function)))))
-  (let* ((me (%current-native))
+  (let* ((me (%me))
          (entry (%held-count lock me)))
     (when (and (plusp entry) (not (%recursive-lock-p lock)))
       (error 'lock-already-owned :lock lock))
@@ -523,7 +592,22 @@ hold, no timeout. The same shape and the same guarantees in one step (#17)."
   (%native-or +native-semaphores+
               (%ns-count (%semaphore-native semaphore))
               (%with-guard ((%semaphore-guard semaphore))
-                (%semaphore-permits semaphore))))
+                (%fiber-lisp-or (%ns-count (%semaphore-native semaphore))
+                                (%semaphore-permits semaphore)))))
+
+;;; On a Lisp with both kernels the native count is the count under either, so
+;;; that a semaphore keeps its permits whichever kernel is chosen later.
+
+(defmacro %take-permit (semaphore)
+  "Under SEMAPHORE's guard: → true once a free permit is taken, without waiting."
+  `(%fiber-lisp-or (%ns-wait (%semaphore-native ,semaphore) 0)
+                   (when (plusp (%semaphore-permits ,semaphore))
+                     (decf (%semaphore-permits ,semaphore))
+                     t)))
+
+(defmacro %add-permit (semaphore)
+  `(%fiber-lisp-or (%ns-signal (%semaphore-native ,semaphore) 1)
+                   (incf (%semaphore-permits ,semaphore))))
 
 (defun %post (semaphore n)
   "Under SEMAPHORE's guard: hand N permits to waiters, the rest to the count."
@@ -532,7 +616,7 @@ hold, no timeout. The same shape and the same guarantees in one step (#17)."
           do (let ((next (%dequeue queue)))
                (if next
                    (%grant next)
-                   (incf (%semaphore-permits semaphore)))))))
+                   (%add-permit semaphore))))))
 
 (define-operator signal-semaphore (semaphore &key (count 1))
   (check-type semaphore semaphore)
@@ -551,16 +635,16 @@ hold, no timeout. The same shape and the same guarantees in one step (#17)."
               (and (%ns-wait (%semaphore-native semaphore)
                              (if (%immediate-p timeout) 0 timeout))
                    t)
-              (%guarded-wait (%semaphore-guard semaphore)
-                             (lambda ()
-                               (cond ((plusp (%semaphore-permits semaphore))
-                                      (decf (%semaphore-permits semaphore))
-                                      (values :done t))
-                                     ((%immediate-p timeout) (values :done nil))
-                                     (t (values :wait (%enqueue (%semaphore-waiters semaphore)
-                                                                (%current-native))))))
-                             (%deadline timeout)
-                             :on-granted-unwind (lambda () (%post semaphore 1)))))
+              (%waiting (semaphore)
+                        (%guarded-wait (%semaphore-guard semaphore)
+                                       (lambda ()
+                                         (cond ((%take-permit semaphore) (values :done t))
+                                               ((%immediate-p timeout) (values :done nil))
+                                               (t (values :wait
+                                                          (%enqueue (%semaphore-waiters semaphore)
+                                                                    (%current-native))))))
+                                       (%deadline timeout)
+                                       :on-granted-unwind (lambda () (%post semaphore 1))))))
 
 ;;; Condition variables
 
@@ -584,7 +668,8 @@ hold, no timeout. The same shape and the same guarantees in one step (#17)."
 
 (defun %relock (lock me holds)
   "Take LOCK again for ME, untimed, and restore its hold count."
-  (loop until (eq (%take lock me t nil) t))
+  (%deferring-own-interrupts
+   (loop until (eq (%take lock me t nil) t)))
   (setf (%lock-count lock) holds))
 
 (define-operator condition-wait (condition-variable lock &key timeout)
@@ -593,25 +678,29 @@ runs out; LOCK is held again either way, and on a non-local exit."
   (check-type condition-variable condition-variable)
   (check-type lock lock)
   (%check-timeout timeout)
-  (let ((me (%current-native))
+  (let ((me (%me))
         (holds 0))
     (when (zerop (%held-count lock me))
       (error 'lock-not-owned :lock lock))
-    ;; the re-lock runs in a cleanup an interrupt cannot cut short (#4)
-    (%without-interrupts
-      (unwind-protect
-           (%with-local-interrupts
-            ;; the token is queued before LOCK is let go: no lost notify
-            (%guarded-wait (%cv-guard condition-variable)
-                           (lambda ()
-                             (values :wait (%enqueue (%cv-waiters condition-variable) me)))
-                           (%deadline timeout)
-                           :before-park (lambda ()
-                                          (%without-interrupts
-                                            (setf holds (%release-all lock))))
-                           :on-granted-unwind (lambda () (%notify condition-variable 1))))
-        (when (plusp holds)
-          (%relock lock me holds))))))
+    (%then-deliver
+     ;; a retry is a spurious wake-up: a notify by the handler found no waiter
+     (%waiting (condition-variable :after-retry t)
+               ;; the re-lock runs in a cleanup an interrupt cannot cut short (#4)
+               (%without-interrupts
+                 (unwind-protect
+                      (%with-local-interrupts
+                        ;; the token is queued before LOCK is let go: no lost notify
+                        (%guarded-wait (%cv-guard condition-variable)
+                                       (lambda ()
+                                         (values :wait
+                                                 (%enqueue (%cv-waiters condition-variable) me)))
+                                       (%deadline timeout)
+                                       :before-park (lambda ()
+                                                      (%without-interrupts
+                                                        (setf holds (%release-all lock))))
+                                       :on-granted-unwind (lambda () (%notify condition-variable 1))))
+                   (when (plusp holds)
+                     (%relock lock me holds))))))))
 
 (define-operator condition-notify (condition-variable)
   "Wake at least one waiter. The lock is not needed."

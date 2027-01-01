@@ -52,7 +52,7 @@
                                         do (condition-wait cv lock :timeout *long*))
                                   :woken))
                               :name "conformance cv waiter")))
-    (sleep 0.05)
+    (thread-sleep 0.05)
     (multiple-value-bind (value seconds)
         (timed (progn (with-lock (lock)
                         (setf (car ready) t)

@@ -55,6 +55,8 @@
 (defconstant +native-locks+ t)
 (defconstant +native-semaphores+ t)
 
+(defconstant +fibers+ nil)
+
 (defmacro %allow-interrupts (&body body)
   "Inside %WITHOUT-INTERRUPTS: run BODY (a blocking wait) so that its own
 wait may take interrupts; they stay deferred around it (SBCL's

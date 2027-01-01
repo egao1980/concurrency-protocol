@@ -63,7 +63,7 @@
                                   (release-lock lock)
                                   :got))
                               :name "conformance waiter"))
-    (sleep 0.1)
+    (thread-sleep 0.1)
     (release-lock lock)
     (ok (eq (join-thread waiter :timeout *long*) :got))))
 
@@ -286,22 +286,27 @@ threads-that-did-not-end). A thread the destroy missed is stopped by a flag."
 (deftest destroy-thread-during-with-lock-frees-the-lock
   ;; #4: the unwind of DESTROY-THREAD must not skip WITH-LOCK's release
   ;; #6: and the thread must get it at all
-  (if (eq (concurrency-implementation) :abcl)
-      (skip "ABCL has no without-interrupts")
-      (let ((count (list 0)))
-        (multiple-value-bind (leaks stuck)
-            (destroy-mid-loop-leaks
-             500 (lambda (lock) (with-lock (lock) (incf (car count)))))
-          (ok (zerop leaks) "every lock free after the join")
-          (ok (zerop stuck) (format nil "~D destroys missed" stuck))))))
+  (cond ((eq (concurrency-implementation) :abcl)
+         (skip "ABCL has no without-interrupts"))
+        ((not (feature :preemption))
+         (skip "no preemption: A-DESTROY-ENDS-A-LOOP-THAT-YIELDS"))
+        (t
+         (let ((count (list 0)))
+           (multiple-value-bind (leaks stuck)
+               (destroy-mid-loop-leaks
+                500 (lambda (lock) (with-lock (lock) (incf (car count)))))
+             (ok (zerop leaks) "every lock free after the join")
+             (ok (zerop stuck) (format nil "~D destroys missed" stuck)))))))
 
 (deftest destroy-thread-ends-a-loop-over-unwind-protect
   ;; #6 without a lock: CCL loses the most signals here
-  (let ((count 0))
-    (multiple-value-bind (leaks stuck)
-        (destroy-mid-loop-leaks
-         100 (lambda (lock)
-               (declare (ignore lock))
-               (unwind-protect (incf count) (decf count))))
-      (declare (ignore leaks))
-      (ok (zerop stuck) (format nil "~D destroys missed" stuck)))))
+  (if (not (feature :preemption))
+      (skip "no preemption: the loop never lets another thread run")
+      (let ((count 0))
+        (multiple-value-bind (leaks stuck)
+            (destroy-mid-loop-leaks
+             100 (lambda (lock)
+                   (declare (ignore lock))
+                   (unwind-protect (incf count) (decf count))))
+          (declare (ignore leaks))
+          (ok (zerop stuck) (format nil "~D destroys missed" stuck))))))
